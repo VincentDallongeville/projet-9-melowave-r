@@ -1,0 +1,288 @@
+---
+title: "analyse_exploratoire"
+format:
+  html:
+    embed-resources: true
+editor: visual
+---
+
+# 1. Objectif et contexte
+
+Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres).
+Objectif : mesurer les anomalies de la table brute, puis construire une
+table de travail selon des règles d'inclusion et d'exclusion explicites.
+La table brute n'est jamais modifiée.
+
+# 2. Packages et source brute
+
+```{r}
+#| warning: false
+library(tidyverse)
+library(here)
+```
+
+```{r}
+# Lecture de la source brute : jamais modifiée, tout le travail se fait sur des copies
+spotify_tracks_raw <- read_csv(here("data_raw","spotify-tracks-dataset-detailed.csv"))
+```
+
+# 3. Structure et contrôles de la table brute
+
+```{r}
+# Structure : dimensions, noms et types des colonnes
+nrow(spotify_tracks_raw)
+ncol(spotify_tracks_raw)
+names(spotify_tracks_raw)
+glimpse(spotify_tracks_raw)
+```
+
+**Résultat** : 114 000 lignes et 20 colonnes : 5 colonnes de texte, 1 colonne logique (`explicit`) et 14 colonnes numériques.
+
+| Colonne | Type | Signification | Traitement dans le notebook |
+|---|---|---|---|
+| `track_id` | texte | Identifiant du morceau, répété quand le morceau est rattaché à plusieurs genres | Utilisée pour identifier les morceaux distincts |
+| `artists` | texte | Artiste(s) du morceau, séparés par `;` en cas de featuring | Aucun traitement à ce stade |
+| `album_name` | texte | Nom de l'album | Conservée dans `tracks_clean` |
+| `track_name` | texte | Titre du morceau | Conservée dans `tracks_clean` |
+| `track_genre` | texte | Genre rattaché à la ligne | Conservée, les morceaux multi-genres sont gardés |
+| `explicit` | logique | Contenu explicite signalé par les maisons de disques | Déjà au type logique TRUE/FALSE, conservée telle quelle |
+| `popularity` | numérique | Score de popularité Spotify de 0 à 100, calculé à partir des écoutes récentes | Valeurs à zéro conservées (16 020 lignes dans la table brute) |
+| `duration_ms` | numérique | Durée du morceau en millisecondes | Lignes à durée nulle exclues (section 5) ; conversion en secondes en section 7 |
+| `danceability` | numérique | Aptitude à danser, de 0 à 1 | Aucun traitement à ce stade |
+| `energy` | numérique | Intensité perçue, de 0 à 1 | Aucun traitement à ce stade |
+| `key` | numérique | Tonalité du morceau, codée de 0 à 11 (catégorie stockée en nombre) | Aucun traitement à ce stade |
+| `loudness` | numérique | Volume moyen, en décibels (dB) | Aucun traitement à ce stade |
+| `mode` | numérique | Mode du morceau, codé 0 ou 1 (catégorie stockée en nombre) | Aucun traitement à ce stade |
+| `speechiness` | numérique | Présence de paroles parlées, de 0 à 1 | Aucun traitement à ce stade |
+| `acousticness` | numérique | Confiance que le morceau soit acoustique, de 0 à 1 | Aucun traitement à ce stade |
+| `instrumentalness` | numérique | Probabilité que le morceau soit sans voix, de 0 à 1 | Aucun traitement à ce stade |
+| `liveness` | numérique | Probabilité d'un enregistrement en public, de 0 à 1 | Aucun traitement à ce stade |
+| `valence` | numérique | Positivité musicale, de 0 (triste) à 1 (joyeux) | Aucun traitement à ce stade |
+| `tempo` | numérique | Tempo en battements par minute (BPM) | Aucun traitement à ce stade |
+| `time_signature` | numérique | Mesure estimée, codée par un nombre (catégorie stockée en nombre) | Aucun traitement à ce stade |
+
+: Types et signification des colonnes de la table brute
+
+```{r}
+# Valeurs manquantes par colonne, au format long (une ligne par colonne)
+na_par_colonne <- spotify_tracks_raw |>
+  summarise(across(everything(), ~ sum(is.na(.x)))) |>
+  pivot_longer(everything(), names_to = "colonne", values_to = "n_na")
+
+# Nombre de valeurs différentes par colonne (repère les colonnes constantes)
+distinctes_par_colonne <- spotify_tracks_raw |>
+  summarise(across(everything(), ~ n_distinct(.x))) |>
+  pivot_longer(everything(), names_to = "colonne", values_to = "n_valeurs_distinctes")
+
+# Table de contrôle : jointure sur la colonne "colonne" (une ligne par colonne
+# dans les deux tables, donc pas de risque de doublons)
+controle_colonnes <- na_par_colonne |>
+  left_join(distinctes_par_colonne, by = "colonne") |>
+  mutate(signal = case_when(
+    n_na == nrow(spotify_tracks_raw) ~ "colonne vide",      # tout est manquant
+    n_valeurs_distinctes <= 1        ~ "valeur unique",     # colonne constante
+    TRUE                             ~ "ok"
+  ))
+
+controle_colonnes
+```
+
+**Résultat** : 3 valeurs manquantes au total, une dans chacune des colonnes `artists`, `album_name` et `track_name`. Aucune colonne n'est vide ni constante (signal « ok » partout).
+
+# 4. Table de signalement : tracks_flags
+
+Une ligne de `tracks_flags` correspond à une ligne de la table brute.
+Les colonnes `flag_` décrivent des faits (TRUE = anomalie constatée).
+Elles ne suppriment rien : l'exclusion est décidée à l'étape suivante.
+
+```{r}
+tracks_flags <- spotify_tracks_raw |>
+    mutate(
+      id_ligne_raw        = row_number(),
+      # copie en trop : ligne identique (20 colonnes) à une ligne précédente
+      flag_doublon_strict = duplicated(spotify_tracks_raw),
+      # au moins une information manquante
+      flag_info_manquante = rowSums(is.na(spotify_tracks_raw)) > 0,
+      # durée égale à zéro
+      flag_duree_nulle    = duration_ms == 0
+    )
+
+# Contrôle : aucune ligne perdue
+nrow(tracks_flags) == nrow(spotify_tracks_raw)
+```
+
+```{r}
+# Récapitulatif : nombre de lignes signalées par anomalie
+recap_flags <- tracks_flags |>
+  summarise(across(starts_with("flag_"), sum)) |>
+  pivot_longer(everything(), names_to = "signalement", values_to = "n_lignes") |>
+  mutate(part_pct = round(100 * n_lignes / nrow(tracks_flags), 3))
+
+recap_flags
+
+# Lignes avec au moins un signalement (une ligne peut cumuler plusieurs anomalies)
+sum(rowSums(select(tracks_flags, starts_with("flag_"))) > 0)
+```
+
+**Résultat** : 450 copies en trop (0,395 %), 1 ligne avec information manquante (0,001 %) et 1 ligne à durée nulle (0,001 %). Au total, 451 lignes sont signalées : la ligne avec information manquante est aussi la ligne à durée nulle.
+
+```{r}
+# Lignes sans information textuelle (détail)
+tracks_flags |>
+  filter(flag_info_manquante) |>
+  select(id_ligne_raw, track_id, track_genre, popularity, duration_ms,
+         flag_duree_nulle)
+```
+
+**Résultat** : une seule ligne (`id_ligne_raw` 65901, genre `k-pop`), avec une popularité à 0 et une durée à 0. Les 3 valeurs manquantes de la section 3 viennent de cette ligne.
+
+# 5. Règles d'exclusion et table de travail : tracks_clean
+
+Règles appliquées :
+
+- exclusion des copies en trop (`flag_doublon_strict`) ;
+- exclusion des lignes à durée nulle (`flag_duree_nulle`) ;
+- les lignes avec informations manquantes (`flag_info_manquante`) ne sont pas
+  exclues ici : elles sont écartées seulement des analyses concernées ;
+- les morceaux rattachés à plusieurs genres sont conservés : ce n'est pas une
+  erreur de qualité mais une caractéristique du jeu de données ; le grain
+  (une ligne par morceau ou par couple morceau-genre) dépend de l'analyse menée ;
+- les popularités égales à zéro sont conservées (voir section 6).
+
+```{r}
+tracks_clean <- tracks_flags |>
+  filter(flag_doublon_strict == FALSE, flag_duree_nulle == FALSE) |>
+  select(id_ligne_raw, !starts_with("flag"))
+
+# Contrôles
+nrow(tracks_flags)                         
+nrow(tracks_clean)                         
+nrow(tracks_flags) - nrow(tracks_clean)    
+n_distinct(tracks_clean$track_id)          
+```
+
+Résultat : 451 lignes retirées (450 copies en trop, 1 durée nulle) ; 89 740 morceaux restent.
+
+```{r}
+# Nombre de lignes avant et après chaque opération
+etapes_nettoyage <- tibble(
+  etape = c("Table brute",
+            "Après retrait des copies en trop",
+            "Après retrait de la durée nulle (tracks_clean)"),
+  n_lignes = c(nrow(tracks_flags),
+               nrow(filter(tracks_flags, flag_doublon_strict == FALSE)),
+               nrow(tracks_clean))
+) |>
+  mutate(lignes_retirees = lag(n_lignes) - n_lignes)
+
+etapes_nettoyage
+```
+
+**Résultat** : 114 000 lignes dans la table brute, 113 550 après retrait des 450 copies, 113 549 après retrait de la ligne à durée nulle.
+  
+# 6. Diagnostic des track_id répétés
+
+Un même `track_id` peut apparaître sur plusieurs lignes (plusieurs genres).
+On cherche ce qui change d'une ligne à l'autre pour un même morceau.
+
+**Objectif** : comprendre pourquoi un même `track_id` apparaît sur plusieurs lignes de `tracks_clean`, afin de choisir le grain des analyses.
+
+```{r}
+diagnostic_ids <- tracks_clean |>
+  group_by(track_id) |>
+  summarise(n_lignes = n(),
+            n_genres = n_distinct(track_genre),
+            n_pop = n_distinct(popularity),
+            .groups = "drop")
+```
+
+```{r}
+diagnostic_ids |> count(n_lignes)
+```
+
+**Résultat** : 89 740 morceaux, dont 73 441 sur une seule ligne et 16 299 sur 2 à 9 lignes.
+
+```{r}
+# Lignes répétées dans un même genre (attendu : 0)
+diagnostic_ids |> filter(n_genres < n_lignes) |> nrow()
+```
+
+**Résultat** : 0. Pour un même morceau, chaque ligne a un genre différent. Le couple (`track_id`, `track_genre`) est unique.
+
+```{r}
+# Morceaux dont la popularité varie selon les lignes
+diagnostic_ids |> filter(n_pop > 1) |> nrow()
+```
+
+**Résultat** : 720 morceaux sur 16 299 ont des popularités différentes.
+
+```{r}
+# Écart de popularité pour ces 720 morceaux
+ecarts_popularite <- tracks_clean |>
+  filter(track_id %in% (diagnostic_ids |> filter(n_pop > 1) |> pull(track_id))) |>
+  group_by(track_id) |>
+  summarise(ecart_pop = max(popularity) - min(popularity), .groups = "drop")
+
+summary(ecarts_popularite$ecart_pop)
+ecarts_popularite |> count(ecart_pop)
+```
+
+**Résultat** : l'écart est de 1 point pour 673 morceaux sur 720. Il atteint 39 points ou plus pour 9 morceaux seulement.
+
+```{r}
+# Schéma « zéro et valeur positive » parmi les 720 morceaux
+schema_zero <- tracks_clean |>
+  filter(track_id %in% (diagnostic_ids |> filter(n_pop > 1) |> pull(track_id))) |>
+  group_by(track_id) |>
+  summarise(
+    pop_min = min(popularity),
+    pop_max = max(popularity),
+    .groups = "drop"
+  ) |>
+  mutate(
+    ecart_pop       = pop_max - pop_min,
+    zero_et_positif = pop_min == 0 & pop_max > 0
+  )
+
+schema_zero |> count(zero_et_positif)
+
+# Parmi les écarts d'au moins 10 points
+schema_zero |>
+  filter(ecart_pop >= 10) |>
+  count(zero_et_positif)
+```
+
+**Résultat** : sur les 720 morceaux à popularité variable, 105 ont une ligne à zéro et une ligne positive ; 615 varient entre valeurs positives. Parmi les 14 morceaux dont l'écart atteint 10 points ou plus, 13 présentent ce schéma zéro/positif.
+
+## Interprétation
+
+- Les répétitions de `track_id` viennent des morceaux multi-genres : une ligne par genre.
+- La popularité est identique ou quasi identique d'une ligne à l'autre pour la grande majorité des morceaux répétés.
+- Le schéma zéro/positif est minoritaire, mais il concentre presque tous les gros écarts. Un zéro de popularité n'indique donc pas toujours un morceau peu écouté (hypothèse non vérifiée).
+
+## Limites
+
+- Le jeu de données n'explique pas comment la popularité a été calculée pour chaque ligne.
+- Pour une analyse au grain « un morceau par ligne », il faudra choisir une règle (popularité maximale ou moyenne) ; cette décision reste à prendre.
+
+# 7. Transformation de la durée en secondes
+
+La durée est stockée en millisecondes (`duration_ms`). Pour faciliter la lecture
+des graphiques, on ajoute une colonne `duree_s` (en secondes) à `tracks_clean`.
+La colonne d'origine `duration_ms` est conservée.
+
+```{r}
+tracks_clean <- tracks_clean |>
+  mutate(
+  duree_s = duration_ms / 1000 , .after = duration_ms)
+  
+  
+# Contrôles
+nrow(tracks_clean)
+all(abs(tracks_clean$duree_s * 1000 - tracks_clean$duration_ms) < 1e-6)
+summary(tracks_clean$duree_s)
+```
+
+**Résultat** : la colonne `duree_s` est créée sans perte de ligne (113 549 lignes).
+La durée va de 8,6 secondes à 5 237 secondes (environ 87 minutes), avec une médiane
+de 213 secondes (environ 3 min 33 s) et une moyenne de 228 secondes (environ 3 min 48 s).

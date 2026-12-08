@@ -1,0 +1,13 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# Données brutes : trop lourdes, ne pas versionner
+data_raw/
+
+# Données nettoyées et sorties volumineuses
+data_clean/
+
+# Fichier de suivi personnel
+decision.Rmd
