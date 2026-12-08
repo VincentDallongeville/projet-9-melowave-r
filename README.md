@@ -15,7 +15,7 @@ MeloWave est un service de streaming musical fictif. L'objectif est d'auditer la
 
 - Fichier : `spotify-tracks-dataset-detailed.csv`
 - Taille : 114 000 lignes, 20 colonnes, 114 genres
-- Source : [à compléter : lien ou origine du jeu de données]
+- Source : fichiers fournis par OpenClassrooms dans le cadre du projet 9 de la formation DataAnalyst
 
 Les données ne sont pas versionnées dans ce dépôt (dossiers `data_raw/` et `data_clean/` ignorés). Pour relancer le notebook, place le CSV dans `data_raw/`.
 
@@ -46,8 +46,7 @@ R, RStudio, Quarto, tidyverse (dplyr, ggplot2), Git et GitHub.
 
 ## Reproduire l'analyse
 
-1. Cloner le dépôt.
-2. Placer le CSV dans `data_raw/`.
-3. Ouvrir `projet9_streaming_musical.Rproj` dans RStudio.
-4. Rendre `notebooks/analyse_exploratoire.qmd` avec Quarto.
-
+1.  Cloner le dépôt.
+2.  Placer le CSV dans `data_raw/`.
+3.  Ouvrir `projet9_streaming_musical.Rproj` dans RStudio.
+4.  Rendre `notebooks/analyse_exploratoire.qmd` avec Quarto.
