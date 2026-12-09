@@ -2767,6 +2767,107 @@ $ track_genre      &lt;chr&gt; &quot;acoustic&quot;, &quot;acoustic&quot;, &quot
 </div>
 <p><strong>Résultat</strong> : la colonne <code>duree_s</code> est créée sans perte de ligne (113 549 lignes). La durée va de 8,6 secondes à 5 237 secondes (environ 87 minutes), avec une médiane de 213 secondes (environ 3 min 33 s) et une moyenne de 228 secondes (environ 3 min 48 s).</p>
 </section>
+<section id="décision-sur-les-track_id-répétés-grain-et-popularité" class="level1">
+<h1>8. Décision sur les track_id répétés : grain et popularité</h1>
+<p><strong>Objectif</strong> : décider comment traiter les morceaux rattachés à plusieurs genres, et disposer d’une popularité unique par morceau quand l’analyse l’exige, sans perdre la valeur d’origine.</p>
+<section id="décision-sur-le-grain" class="level2">
+<h2 class="anchored" data-anchor-id="décision-sur-le-grain">Décision sur le grain</h2>
+<p>Les morceaux multi-genres sont conservés. Le grain dépend de la question posée :</p>
+<ul>
+<li><p><strong>Analyses par genre</strong> (popularité selon le genre, contenu explicite selon le genre, profil sonore des genres) : une ligne par couple (<code>track_id</code>, <code>track_genre</code>). Ce couple est unique (section 6). <code>tracks_clean</code> est utilisée telle quelle.</p></li>
+<li><p><strong>Analyses sur le catalogue</strong> (distribution de la popularité, classement des morceaux) : une ligne par morceau (<code>track_id</code>). Il faut alors une valeur de popularité unique par morceau.</p></li>
+</ul>
+</section>
+<section id="règle-de-popularité" class="level2">
+<h2 class="anchored" data-anchor-id="règle-de-popularité">Règle de popularité</h2>
+<p>Pour 720 morceaux, la popularité varie d’un genre à l’autre (section 6). La règle retenue est la popularité <strong>maximale</strong> observée pour le morceau, stockée dans une nouvelle colonne <code>popularity_max</code>. La colonne <code>popularity</code> reste inchangée.</p>
+<p>Raisons du choix :</p>
+<ul>
+<li>le maximum écarte les zéros du schéma zéro/positif (105 morceaux), qui ressemblent à une valeur absente plutôt qu’à une vraie popularité nulle</li>
+<li>il donne toujours une valeur réellement observée, ce que la moyenne ne garantit pas</li>
+<li>l’écart est de 1 point pour 673 des 720 morceaux concernés : le choix a donc peu d’effet sur la grande majorité d’entre eux.</li>
+</ul>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb53"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb53-1"><a href="#cb53-1" aria-hidden="true" tabindex="-1"></a>tracks_clean <span class="ot">&lt;-</span> tracks_clean <span class="sc">|&gt;</span></span>
+<span id="cb53-2"><a href="#cb53-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(track_id) <span class="sc">|&gt;</span></span>
+<span id="cb53-3"><a href="#cb53-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">popularity_max =</span> <span class="fu">max</span>(popularity, <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb53-4"><a href="#cb53-4" aria-hidden="true" tabindex="-1"></a>         <span class="at">.after =</span> popularity) <span class="sc">|&gt;</span></span>
+<span id="cb53-5"><a href="#cb53-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb54"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb54-1"><a href="#cb54-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Contrôles : aucune ligne perdue, aucun morceau perdu</span></span>
+<span id="cb54-2"><a href="#cb54-2" aria-hidden="true" tabindex="-1"></a><span class="fu">nrow</span>(tracks_clean)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[1] 113549</code></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb56"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb56-1"><a href="#cb56-1" aria-hidden="true" tabindex="-1"></a><span class="fu">n_distinct</span>(tracks_clean<span class="sc">$</span>track_id)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[1] 89740</code></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb58"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb58-1"><a href="#cb58-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Le maximum n&#39;est jamais inférieur à la valeur d&#39;origine</span></span>
+<span id="cb58-2"><a href="#cb58-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sum</span>(tracks_clean<span class="sc">$</span>popularity_max <span class="sc">&lt;</span> tracks_clean<span class="sc">$</span>popularity)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[1] 0</code></pre>
+</div>
+</div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb60"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb60-1"><a href="#cb60-1" aria-hidden="true" tabindex="-1"></a>tracks_clean <span class="sc">|&gt;</span></span>
+<span id="cb60-2"><a href="#cb60-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb60-3"><a href="#cb60-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_lignes_modifiees =</span> <span class="fu">sum</span>(popularity_max <span class="sc">!=</span> popularity),</span>
+<span id="cb60-4"><a href="#cb60-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">part_pct           =</span> <span class="fu">round</span>(<span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(popularity_max <span class="sc">!=</span> popularity), <span class="dv">3</span>),</span>
+<span id="cb60-5"><a href="#cb60-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_morceaux         =</span> <span class="fu">n_distinct</span>(track_id[popularity_max <span class="sc">!=</span> popularity])</span>
+<span id="cb60-6"><a href="#cb60-6" aria-hidden="true" tabindex="-1"></a>  )</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 1 × 3
+  n_lignes_modifiees part_pct n_morceaux
+               &lt;int&gt;    &lt;dbl&gt;      &lt;int&gt;
+1                983    0.866        720</code></pre>
+</div>
+</div>
+<p><strong>Résultat</strong> : la règle modifie 983 lignes sur 113 549 (0,866%), réparties sur 720 morceaux. Le nombre de lignes (113 549) et le nombre de morceaux (89 740) sont inchangés, et <code>popularity_max</code> n’est jamais inférieur à <code>popularity</code>.</p>
+<p><strong>Interprétation</strong> : les 720 morceaux concernés sont exactement ceux dont la popularité varie selon le genre (section 6). Pour tous les autres, <code>popularity_max</code> est identique à <code>popularity</code>.</p>
+<p><strong>Règle d’usage</strong> :</p>
+<ul>
+<li>analyses par genre : on utilise <code>popularity</code> (valeur d’origine de chaque ligne)</li>
+<li>analyses « un morceau par ligne » : on utilise <code>popularity_max</code>.</li>
+</ul>
+<p><strong>Limite</strong> : le maximum peut légèrement surestimer la popularité d’un morceau quand une seule ligne porte une valeur plus haute. L’effet est faible : l’écart est de 1 point pour 673 des 720 morceaux concernés.</p>
+</section>
+<section id="popularité-à-zéro" class="level2">
+<h2 class="anchored" data-anchor-id="popularité-à-zéro">Popularité à zéro</h2>
+<p>Les zéros de popularité sont conservés (section 5). On mesure ici leur poids, au niveau des lignes (<code>popularity</code>) et au niveau des morceaux (<code>popularity_max</code>, un morceau n’est à zéro que s’il l’est dans tous ses genres).</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb62"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb62-1"><a href="#cb62-1" aria-hidden="true" tabindex="-1"></a>tracks_clean <span class="sc">|&gt;</span></span>
+<span id="cb62-2"><a href="#cb62-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb62-3"><a href="#cb62-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_lignes_zero   =</span> <span class="fu">sum</span>(popularity <span class="sc">==</span> <span class="dv">0</span>),</span>
+<span id="cb62-4"><a href="#cb62-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">part_lignes_pct =</span> <span class="fu">round</span>(<span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(popularity <span class="sc">==</span> <span class="dv">0</span>), <span class="dv">2</span>)</span>
+<span id="cb62-5"><a href="#cb62-5" aria-hidden="true" tabindex="-1"></a>  )</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 1 × 2
+  n_lignes_zero part_lignes_pct
+          &lt;int&gt;           &lt;dbl&gt;
+1         15843            14.0</code></pre>
+</div>
+</div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb64"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb64-1"><a href="#cb64-1" aria-hidden="true" tabindex="-1"></a>tracks_clean <span class="sc">|&gt;</span></span>
+<span id="cb64-2"><a href="#cb64-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">distinct</span>(track_id, popularity_max) <span class="sc">|&gt;</span></span>
+<span id="cb64-3"><a href="#cb64-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb64-4"><a href="#cb64-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_morceaux_zero   =</span> <span class="fu">sum</span>(popularity_max <span class="sc">==</span> <span class="dv">0</span>),</span>
+<span id="cb64-5"><a href="#cb64-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">part_morceaux_pct =</span> <span class="fu">round</span>(<span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(popularity_max <span class="sc">==</span> <span class="dv">0</span>), <span class="dv">2</span>)</span>
+<span id="cb64-6"><a href="#cb64-6" aria-hidden="true" tabindex="-1"></a>  )</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 1 × 2
+  n_morceaux_zero part_morceaux_pct
+            &lt;int&gt;             &lt;dbl&gt;
+1            9347              10.4</code></pre>
+</div>
+</div>
+<p><strong>Résultat</strong> : 15 843 lignes ont une popularité à zéro, soit 14,0% de <code>tracks_clean</code>. Au niveau des morceaux, 9 347 sont à zéro dans tous leurs genres, soit 10,4% des 89 740 morceaux. Dans la table brute, on comptait 16 020 lignes à zéro : les 177 lignes de différence font partie des 451 lignes retirées.</p>
+<p><strong>Interprétation</strong> : environ un morceau sur dix a une popularité nulle, ce qui est une proportion notable. Le jeu de données ne permet pas de dire si ces zéros correspondent à des morceaux sans écoutes récentes ou à une valeur absente. Ils sont conservés, mais ils pèsent sur les distributions et sur les comparaisons entre genres.</p>
+<p><strong>Limite</strong> : cette proportion est à garder en tête pour l’interprétation des analyses suivantes.</p>
+</section>
+</section>
 
 </main>
 <!-- /main column -->

@@ -8,10 +8,7 @@ editor: visual
 
 # 1. Objectif et contexte
 
-Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres).
-Objectif : mesurer les anomalies de la table brute, puis construire une
-table de travail selon des règles d'inclusion et d'exclusion explicites.
-La table brute n'est jamais modifiée.
+Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres). Objectif : mesurer les anomalies de la table brute, puis construire une table de travail selon des règles d'inclusion et d'exclusion explicites. La table brute n'est jamais modifiée.
 
 # 2. Packages et source brute
 
@@ -39,7 +36,7 @@ glimpse(spotify_tracks_raw)
 **Résultat** : 114 000 lignes et 20 colonnes : 5 colonnes de texte, 1 colonne logique (`explicit`) et 14 colonnes numériques.
 
 | Colonne | Type | Signification | Traitement dans le notebook |
-|---|---|---|---|
+|------------------|------------------|------------------|------------------|
 | `track_id` | texte | Identifiant du morceau, répété quand le morceau est rattaché à plusieurs genres | Utilisée pour identifier les morceaux distincts |
 | `artists` | texte | Artiste(s) du morceau, séparés par `;` en cas de featuring | Aucun traitement à ce stade |
 | `album_name` | texte | Nom de l'album | Conservée dans `tracks_clean` |
@@ -91,9 +88,7 @@ controle_colonnes
 
 # 4. Table de signalement : tracks_flags
 
-Une ligne de `tracks_flags` correspond à une ligne de la table brute.
-Les colonnes `flag_` décrivent des faits (TRUE = anomalie constatée).
-Elles ne suppriment rien : l'exclusion est décidée à l'étape suivante.
+Une ligne de `tracks_flags` correspond à une ligne de la table brute. Les colonnes `flag_` décrivent des faits (TRUE = anomalie constatée). Elles ne suppriment rien : l'exclusion est décidée à l'étape suivante.
 
 ```{r}
 tracks_flags <- spotify_tracks_raw |>
@@ -142,11 +137,8 @@ Règles appliquées :
 
 - exclusion des copies en trop (`flag_doublon_strict`) ;
 - exclusion des lignes à durée nulle (`flag_duree_nulle`) ;
-- les lignes avec informations manquantes (`flag_info_manquante`) ne sont pas
-  exclues ici : elles sont écartées seulement des analyses concernées ;
-- les morceaux rattachés à plusieurs genres sont conservés : ce n'est pas une
-  erreur de qualité mais une caractéristique du jeu de données ; le grain
-  (une ligne par morceau ou par couple morceau-genre) dépend de l'analyse menée ;
+- les lignes avec informations manquantes (`flag_info_manquante`) ne sont pas exclues ici : elles sont écartées seulement des analyses concernées ;
+- les morceaux rattachés à plusieurs genres sont conservés : ce n'est pas une erreur de qualité mais une caractéristique du jeu de données ; le grain (une ligne par morceau ou par couple morceau-genre) dépend de l'analyse menée ;
 - les popularités égales à zéro sont conservées (voir section 6).
 
 ```{r}
@@ -179,11 +171,10 @@ etapes_nettoyage
 ```
 
 **Résultat** : 114 000 lignes dans la table brute, 113 550 après retrait des 450 copies, 113 549 après retrait de la ligne à durée nulle.
-  
+
 # 6. Diagnostic des track_id répétés
 
-Un même `track_id` peut apparaître sur plusieurs lignes (plusieurs genres).
-On cherche ce qui change d'une ligne à l'autre pour un même morceau.
+Un même `track_id` peut apparaître sur plusieurs lignes (plusieurs genres). On cherche ce qui change d'une ligne à l'autre pour un même morceau.
 
 **Objectif** : comprendre pourquoi un même `track_id` apparaît sur plusieurs lignes de `tracks_clean`, afin de choisir le grain des analyses.
 
@@ -267,9 +258,7 @@ schema_zero |>
 
 # 7. Transformation de la durée en secondes
 
-La durée est stockée en millisecondes (`duration_ms`). Pour faciliter la lecture
-des graphiques, on ajoute une colonne `duree_s` (en secondes) à `tracks_clean`.
-La colonne d'origine `duration_ms` est conservée.
+La durée est stockée en millisecondes (`duration_ms`). Pour faciliter la lecture des graphiques, on ajoute une colonne `duree_s` (en secondes) à `tracks_clean`. La colonne d'origine `duration_ms` est conservée.
 
 ```{r}
 tracks_clean <- tracks_clean |>
@@ -283,6 +272,90 @@ all(abs(tracks_clean$duree_s * 1000 - tracks_clean$duration_ms) < 1e-6)
 summary(tracks_clean$duree_s)
 ```
 
-**Résultat** : la colonne `duree_s` est créée sans perte de ligne (113 549 lignes).
-La durée va de 8,6 secondes à 5 237 secondes (environ 87 minutes), avec une médiane
-de 213 secondes (environ 3 min 33 s) et une moyenne de 228 secondes (environ 3 min 48 s).
+**Résultat** : la colonne `duree_s` est créée sans perte de ligne (113 549 lignes). La durée va de 8,6 secondes à 5 237 secondes (environ 87 minutes), avec une médiane de 213 secondes (environ 3 min 33 s) et une moyenne de 228 secondes (environ 3 min 48 s).
+
+# 8. Décision sur les track_id répétés : grain et popularité
+
+**Objectif** : décider comment traiter les morceaux rattachés à plusieurs genres, et disposer d'une popularité unique par morceau quand l'analyse l'exige, sans perdre la valeur d'origine.
+
+## Décision sur le grain
+
+Les morceaux multi-genres sont conservés. Le grain dépend de la question posée :
+
+- **Analyses par genre** (popularité selon le genre, contenu explicite selon le genre, profil sonore des genres) : une ligne par couple (`track_id`, `track_genre`). Ce couple est unique (section 6). `tracks_clean` est utilisée telle quelle.
+
+- **Analyses sur le catalogue** (distribution de la popularité, classement des morceaux) : une ligne par morceau (`track_id`). Il faut alors une valeur de popularité unique par morceau.
+
+## Règle de popularité
+
+Pour 720 morceaux, la popularité varie d'un genre à l'autre (section 6). La règle retenue est la popularité **maximale** observée pour le morceau, stockée dans une nouvelle colonne `popularity_max`. La colonne `popularity` reste inchangée.
+
+Raisons du choix :
+
+- le maximum écarte les zéros du schéma zéro/positif (105 morceaux), qui ressemblent à une valeur absente plutôt qu'à une vraie popularité nulle
+- il donne toujours une valeur réellement observée, ce que la moyenne ne garantit pas
+- l'écart est de 1 point pour 673 des 720 morceaux concernés : le choix a donc peu d'effet sur la grande majorité d'entre eux.
+
+```{r}
+tracks_clean <- tracks_clean |>
+  group_by(track_id) |>
+  mutate(popularity_max = max(popularity, na.rm = TRUE),
+         .after = popularity) |>
+  ungroup()
+```
+
+```{r}
+# Contrôles : aucune ligne perdue, aucun morceau perdu
+nrow(tracks_clean)
+n_distinct(tracks_clean$track_id)
+
+# Le maximum n'est jamais inférieur à la valeur d'origine
+sum(tracks_clean$popularity_max < tracks_clean$popularity)
+```
+
+```{r}
+tracks_clean |>
+  summarise(
+    n_lignes_modifiees = sum(popularity_max != popularity),
+    part_pct           = round(100 * mean(popularity_max != popularity), 3),
+    n_morceaux         = n_distinct(track_id[popularity_max != popularity])
+  )
+```
+
+**Résultat** : la règle modifie 983 lignes sur 113 549 (0,866%), réparties sur 720 morceaux. Le nombre de lignes (113 549) et le nombre de morceaux (89 740) sont inchangés, et `popularity_max` n'est jamais inférieur à `popularity`.
+
+**Interprétation** : les 720 morceaux concernés sont exactement ceux dont la popularité varie selon le genre (section 6). Pour tous les autres, `popularity_max` est identique à `popularity`.
+
+**Règle d'usage** :
+
+- analyses par genre : on utilise `popularity` (valeur d'origine de chaque ligne)
+- analyses « un morceau par ligne » : on utilise `popularity_max`.
+
+**Limite** : le maximum peut légèrement surestimer la popularité d'un morceau quand une seule ligne porte une valeur plus haute. L'effet est faible : l'écart est de 1 point pour 673 des 720 morceaux concernés.
+
+## Popularité à zéro
+
+Les zéros de popularité sont conservés (section 5). On mesure ici leur poids, au niveau des lignes (`popularity`) et au niveau des morceaux (`popularity_max`, un morceau n'est à zéro que s'il l'est dans tous ses genres).
+
+```{r}
+tracks_clean |>
+  summarise(
+    n_lignes_zero   = sum(popularity == 0),
+    part_lignes_pct = round(100 * mean(popularity == 0), 2)
+  )
+```
+
+```{r}
+tracks_clean |>
+  distinct(track_id, popularity_max) |>
+  summarise(
+    n_morceaux_zero   = sum(popularity_max == 0),
+    part_morceaux_pct = round(100 * mean(popularity_max == 0), 2)
+  )
+```
+
+**Résultat** : 15 843 lignes ont une popularité à zéro, soit 14,0% de `tracks_clean`. Au niveau des morceaux, 9 347 sont à zéro dans tous leurs genres, soit 10,4% des 89 740 morceaux. Dans la table brute, on comptait 16 020 lignes à zéro : les 177 lignes de différence font partie des 451 lignes retirées.
+
+**Interprétation** : environ un morceau sur dix a une popularité nulle, ce qui est une proportion notable. Le jeu de données ne permet pas de dire si ces zéros correspondent à des morceaux sans écoutes récentes ou à une valeur absente. Ils sont conservés, mais ils pèsent sur les distributions et sur les comparaisons entre genres.
+
+**Limite** : cette proportion est à garder en tête pour l'interprétation des analyses suivantes.
