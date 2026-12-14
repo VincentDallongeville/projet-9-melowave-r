@@ -388,3 +388,24 @@ tracks_clean |>
 
 **Interprétation** : pour décrire le catalogue, on peut garder une ligne par morceau sans perdre d'information sur le titre, les artistes ou les variables audio. Le genre et la popularité sont traités séparément (section 8).
 
+## 11. Construction d'une table analytique 1 ligne = 1 morceau
+```{r}
+tracks_par_morceau <- tracks_clean |>
+    select(-popularity, -track_genre, -id_ligne_raw) |>
+    distinct()
+```
+
+### Contrôle de construction
+```{r}
+nrow(tracks_par_morceau)
+n_distinct(tracks_par_morceau$track_id)
+nrow(tracks_par_morceau) == n_distinct(tracks_par_morceau$track_id)
+ncol(tracks_par_morceau)
+```
+
+**Résultat** : la table compte 89 740 lignes, soit exactement le nombre de `track_id` distincts. Les trois colonnes retirées (`popularity`, `track_genre`, `id_ligne_raw`) ne sont plus présentes ,il reste donc 20 colonnes.
+
+**Interprétation** : cette table sert aux analyses qui décrivent le catalogue sans tenir compte du genre. Pour un morceau présent dans plusieurs genres, la popularité retenue est la plus élevée (`popularity_max`).
+
+**Limite** : sans `track_genre`, elle ne permet pas de comparer les genres ; ces analyses utilisent `tracks_clean`.
+
