@@ -2868,6 +2868,32 @@ $ track_genre      &lt;chr&gt; &quot;acoustic&quot;, &quot;acoustic&quot;, &quot
 <p><strong>Limite</strong> : cette proportion est à garder en tête pour l’interprétation des analyses suivantes.</p>
 </section>
 </section>
+<section id="bilan-de-létape-1" class="level1">
+<h1>9. Bilan de l’étape 1</h1>
+<p><code>tracks_clean</code> (113 549 lignes, 89 740 morceaux, 114 genres) est la table de départ de l’étape 2. 451 lignes ont été exclues (copies identiques en trop, durée nulle). Les valeurs d’origine ne sont pas modifiées : <code>duree_s</code> et <code>popularity_max</code> sont des colonnes ajoutées.</p>
+<p><strong>Points importants à ce stade</strong> :</p>
+<ul>
+<li>la popularité compte 14,0% de lignes à zéro (10,4% des morceaux), dont l’origine n’est pas établie .</li>
+<li><code>popularity_max</code> sert uniquement aux analyses « un morceau par ligne » ; les analyses par genre utilisent <code>popularity</code> .</li>
+<li>les durées extrêmes (de 8,6 s à environ 87 min) ne sont pas traitées.</li>
+</ul>
+</section>
+<section id="étape-2-décrire-le-catalogue" class="level1">
+<h1>10. Étape 2 : décrire le catalogue</h1>
+<section id="grain-une-ligne-par-morceau" class="level2">
+<h2 class="anchored" data-anchor-id="grain-une-ligne-par-morceau">Grain : une ligne par morceau ?</h2>
+<p><strong>Objectif</strong> : vérifier que, pour un même <code>track_id</code>, toutes les colonnes autres que le genre et la popularité sont identiques. On pourra alors garder une ligne par morceau pour décrire le catalogue.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb66"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb66-1"><a href="#cb66-1" aria-hidden="true" tabindex="-1"></a>tracks_clean <span class="sc">|&gt;</span></span>
+<span id="cb66-2"><a href="#cb66-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(<span class="sc">-</span>track_genre, <span class="sc">-</span>popularity, <span class="sc">-</span>popularity_max) <span class="sc">|&gt;</span></span>
+<span id="cb66-3"><a href="#cb66-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">distinct</span>() <span class="sc">|&gt;</span></span>
+<span id="cb66-4"><a href="#cb66-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">nrow</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[1] 113549</code></pre>
+</div>
+</div>
+</section>
+</section>
 
 </main>
 <!-- /main column -->

@@ -359,3 +359,28 @@ tracks_clean |>
 **Interprétation** : environ un morceau sur dix a une popularité nulle, ce qui est une proportion notable. Le jeu de données ne permet pas de dire si ces zéros correspondent à des morceaux sans écoutes récentes ou à une valeur absente. Ils sont conservés, mais ils pèsent sur les distributions et sur les comparaisons entre genres.
 
 **Limite** : cette proportion est à garder en tête pour l'interprétation des analyses suivantes.
+
+# 9. Bilan de l'étape 1
+
+`tracks_clean` (113 549 lignes, 89 740 morceaux, 114 genres) est la table de départ de l'étape 2. 451 lignes ont été exclues (copies identiques en trop, durée nulle). Les valeurs d'origine ne sont pas modifiées : `duree_s` et `popularity_max` sont des colonnes ajoutées.
+
+**Points importants à ce stade** :
+
+- la popularité compte 14,0% de lignes à zéro (10,4% des morceaux), dont l'origine n'est pas établie .
+- `popularity_max` sert uniquement aux analyses « un morceau par ligne » ; les analyses par genre utilisent `popularity` .
+- les durées extrêmes (de 8,6 s à environ 87 min) ne sont pas traitées.
+
+
+# 10. Étape 2 : décrire le catalogue
+
+## Grain : une ligne par morceau ?
+
+**Objectif** : vérifier que, pour un même `track_id`, toutes les colonnes autres que le genre et la popularité sont identiques. On pourra alors garder une ligne par morceau pour décrire le catalogue.
+
+```{r}
+tracks_clean |>
+  select(-track_genre, -popularity, -popularity_max) |>
+  distinct() |>
+  nrow()
+```
+
