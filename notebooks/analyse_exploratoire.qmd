@@ -379,8 +379,10 @@ tracks_clean |>
 
 ```{r}
 tracks_clean |>
-  select(-track_genre, -popularity, -popularity_max) |>
+  select(-track_genre, -popularity, -popularity_max, -id_ligne_raw) |>
   distinct() |>
   nrow()
 ```
+
+
 
