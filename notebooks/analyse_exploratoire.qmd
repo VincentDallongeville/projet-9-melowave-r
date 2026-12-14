@@ -409,3 +409,111 @@ ncol(tracks_par_morceau)
 
 **Limite** : sans `track_genre`, elle ne permet pas de comparer les genres ; ces analyses utilisent `tracks_clean`.
 
+
+# 12. Statistiques descriptives des variables numériques
+```{r}
+tracks_analyse_numerique <- tracks_par_morceau |>
+  select(popularity_max, duree_s, danceability, energy, loudness, speechiness, acousticness, instrumentalness, liveness, valence, tempo) |>
+    pivot_longer(everything(), names_to = "variable", values_to = "valeur"
+  )
+```
+
+```{r}
+stats_numeriques <- tracks_analyse_numerique |>
+  group_by(variable) |>
+  summarise(
+    n       = n(),
+    moyenne = mean(valeur, na.rm = TRUE),
+    ecart_type = sd(valeur, na.rm = TRUE),
+    minimum = min(valeur, na.rm = TRUE),
+    q1      = quantile(valeur, probs = 0.25, na.rm = TRUE),
+    mediane = median(valeur, na.rm = TRUE),
+    q3      = quantile(valeur, probs = 0.75, na.rm = TRUE),
+    maximum = max(valeur, na.rm = TRUE),
+    iqr     = IQR(valeur, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+stats_numeriques
+```
+**Résultat** :
+
+- Chaque variable compte 89 740 morceaux.
+- `popularity_max` : moyenne de 33,2 et médiane de 33.
+- `duree_s` : médiane de 213 s (environ 3 min 30), pour des valeurs allant de 8,6 s à 5 237 s.
+- `instrumentalness` : médiane proche de 0 (0,000058) et moyenne de 0,173.
+
+**Interprétation** :
+
+- Moyenne et médiane sont proches pour `popularity_max` et `valence`.
+- Pour `energy` et `loudness`, la moyenne est un peu sous la médiane : les valeurs basses tirent légèrement la moyenne vers le bas.
+- Pour `acousticness`, `liveness`, `speechiness` et `instrumentalness`, la moyenne est nettement au-dessus de la médiane : la majorité des morceaux a des valeurs faibles, avec quelques valeurs élevées.
+- Pour ces dernières, la médiane décrit mieux le morceau typique que la moyenne.
+
+**Limite** :
+
+- Un tableau de résumé ne montre pas la forme d'une distribution : une moyenne proche de la médiane n'implique pas une répartition symétrique. La forme est examinée avec les histogrammes.
+- Les minimums de `tempo` (0) et le maximum de `loudness` (+4,53 dB) paraissent inhabituels, tout comme les durées extrêmes de `duree_s`.
+
+
+# 13. Distribution des variables numériques
+
+##  Vue d'ensemble des 11 variables
+
+```{r}
+tracks_analyse_numerique |>
+  ggplot(aes(x = valeur)) +
+  geom_histogram(bins = 30, fill = "#F5F0E8", color = "#D4891A") +
+  facet_wrap(~ variable, scales = "free", ncol = 4) +
+  labs(
+    title = "Répartition des variables",
+    x = "Valeur",
+    y = "Nombre de morceaux"
+  )
+```
+
+## Zoom sur la durée
+
+### Les morceaux les plus long
+```{r}
+tracks_par_morceau |>
+  select(track_name, artists, duree_s) |>
+  slice_max(duree_s, n = 20)
+```
+
+### Part des morceaux de plus de 10 minutes
+```{r}
+tracks_par_morceau |>
+  filter(duree_s > 600) |>
+  summarise(
+    n_morceaux = n(),
+    part_pct   = n() / nrow(tracks_par_morceau) * 100
+  ) 
+```
+
+### Histogramme zoomé sur 0 à 600 secondes
+```{r}
+tracks_par_morceau |>
+  ggplot(aes(x = duree_s)) +
+  geom_histogram(binwidth = 10, center = 0, fill = "#F5F0E8", color = "#D4891A") +
+  labs(
+    title = "Répartition des morceaux en fonction de leur durée (limitée à 10 minutes)",
+      subtitle = "550 morceaux (0,6 %) dépassent 10 minutes et ne sont pas affichés",
+    x = "Durée (en seconde)",
+    y = "Nombre de morceaux"
+  ) + 
+  coord_cartesian(xlim = c(0, 600)) 
+```
+  
+## Zoom sur la popularité
+
+```{r}
+tracks_par_morceau |>
+  ggplot(aes(x = popularity_max)) +
+  geom_histogram(binwidth = 1, center = 0, fill = "#F5F0E8", color = "#D4891A") +
+  labs(
+    title = "Nombre de morceaux par popularité",
+    x = "popularité",
+    y = "Nombre de morceaux"
+  )
+```
