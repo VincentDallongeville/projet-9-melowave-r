@@ -384,5 +384,7 @@ tracks_clean |>
   nrow()
 ```
 
+**Résultat** : Le contrôle donne 89 740 combinaisons, soit exactement le nombre de morceaux distincts. Pour un même `track_id`, toutes les colonnes comparées sont donc identiques.
 
+**Interprétation** : pour décrire le catalogue, on peut garder une ligne par morceau sans perdre d'information sur le titre, les artistes ou les variables audio. Le genre et la popularité sont traités séparément (section 8).
 
