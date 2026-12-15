@@ -533,6 +533,7 @@ tracks_par_morceau |>
 **Limite** : Les valeurs inhabituelles de `tempo` (0 bpm) et de `loudness` (au-dessus de 0 dB) restent à examiner avec les valeurs aberrantes.
 
 # 14. Valeurs aberrantes
+
 ## Construction des bornes
 
 ```{r}
@@ -547,6 +548,7 @@ stats_numeriques |>
 ```
 
 ## Recherche des tracks aberrants
+
 ```{r}
 tracks_aberrants <- tracks_analyse_numerique |>
   left_join(
@@ -558,6 +560,7 @@ nrow(tracks_analyse_numerique)
 nrow(tracks_aberrants)
 sum(is.na(tracks_aberrants$borne_basse))
 ```
+
 ## Ajout des colonnes d'indicateurs
 
 ```{r}
@@ -572,14 +575,15 @@ sum(is.na(tracks_aberrants$sous_borne_basse))
 ```
 
 ## Comptage des valeurs aberrantes
+
 ```{r}
 recap_aberrants <- tracks_aberrants |>
   group_by(variable) |>
   summarise(
     n_bas = sum(sous_borne_basse, na.rm = TRUE),
-    n_haut = sum(au_dessus_borne_haute, na.rm = TRUE), 
+    n_haut = sum(au_dessus_borne_haute, na.rm = TRUE),
     n_total = n_bas + n_haut,
-    part_pct = round(n_total *100 / n(), 2),
+    part_pct = round(n_total * 100 / n(), 2),
     .groups = "drop"
   )
 
@@ -590,33 +594,102 @@ recap_aberrants
 
 **Interprétation** : pour `instrumentalness` et `speechiness`, les morceaux signalés forment un groupe réel et non des anomalies. La règle de l'IQR convient mal aux variables concentrées près de 0 ou à deux groupes.
 
-**Limite** : une valeur hors bornes n'est pas une erreur. Les lignes sont marquées, aucune n'est supprimée. Les cas inhabituels de `tempo` (0 bpm) et de `loudness` (au-dessus de 0 dB) restent à examiner.
+**Limite** : une valeur hors bornes n'est pas une erreur. Les lignes sont marquées, aucune n'est supprimée.
 
 ## Examen des cas inhabituels
+
+### Tempo à 0
 
 ```{r}
 tracks_par_morceau |> count(tempo == 0)
 ```
 
-### Recherche d'un lien pour les morceaux à 0 tempo
 ```{r}
+# Recherche d'un point commun entre ces morceaux
 tracks_par_morceau |>
   filter(tempo == 0) |>
   select(track_name, artists, duree_s, instrumentalness, time_signature)
 ```
 
-### Vérification des time_signatures pour les tempos à 0
 ```{r}
-tracks_par_morceau |>
-  filter(tempo == 0) |>
-  count(time_signature)
-```
-
-### Croisement entre time_signature et tempo à 0
-```{r}
+# Croisement entre time_signature et tempo à 0
 tracks_par_morceau |>
   count(time_signature == 0, tempo == 0)
 ```
-**Résultat** : 157 morceaux (0,17%) ont un tempo de 0 bpm, et tous ont aussi time_signature à 0.
 
-**Interprétation** : un tempo de 0 est impossible, donc c'est probablement une analyse rythmique qui a échoué.
+**Résultat** : 157 morceaux (0,17 %) ont un tempo de 0 bpm, et tous ont aussi `time_signature` à 0. 5 autres morceaux ont `time_signature` à 0 avec un tempo non nul.
+
+### Zéros dans les autres variables
+
+```{r}
+tracks_par_morceau |>
+  summarise(across(c(danceability, energy, speechiness, acousticness,
+                     instrumentalness, liveness, valence, loudness, duree_s),
+                   ~ sum(.x == 0))) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "n_zeros")
+```
+
+```{r}
+# Les 157 morceaux à tempo nul ont-ils d'autres zéros ?
+tracks_par_morceau |>
+  filter(tempo == 0) |>
+  summarise(
+    n_tempo_nul         = n(),
+    n_danceability_zero = sum(danceability == 0),
+    n_speechiness_zero  = sum(speechiness == 0),
+    n_valence_zero      = sum(valence == 0)
+  )
+```
+
+**Résultat** : `danceability` et `speechiness` comptent chacune 157 zéros, et `valence` en compte 176. Les 157 morceaux à tempo nul ont aussi `danceability`, `speechiness` et `valence` à 0 : c'est un groupe de morceaux où plusieurs mesures audio sont à zéro en même temps. Les 19 autres zéros de `valence` sont hors de ce groupe.
+
+**Interprétation** : un tempo de 0 est impossible. Ce groupe correspond probablement à une analyse audio qui a échoué. `loudness` n'a aucun zéro et `energy` un seul : ces valeurs existent pour ces morceaux.
+
+**Limite** : la cause n'est pas documentée dans la source, c'est une hypothèse.
+
+### Table avec indicateur : tracks_audio_nul
+
+Grain : un morceau par ligne (89 740 lignes). Clé : `track_id`, unique. Aucune ligne n'est supprimée.
+
+```{r}
+tracks_audio_nul <- tracks_par_morceau |>
+  select(track_id, track_name, artists, tempo, time_signature,
+         danceability, speechiness, valence) |>
+  mutate(
+    audio_nul     = tempo == 0 & danceability == 0 &
+                    speechiness == 0 & valence == 0,
+    tempo_corrige = if_else(audio_nul, NA_real_, tempo),
+    .after = tempo
+  )
+
+# Contrôles
+nrow(tracks_audio_nul) == nrow(tracks_par_morceau)
+n_distinct(tracks_audio_nul$track_id) == nrow(tracks_audio_nul)
+sum(tracks_audio_nul$audio_nul)
+sum(is.na(tracks_audio_nul$tempo_corrige))
+```
+
+**Résultat** : `tracks_audio_nul` compte 89 740 lignes. 157 morceaux sont marqués `audio_nul`, et `tempo_corrige` les met à `NA`.
+
+**Règle d'usage** : pour une analyse qui utilise le tempo, la danceabilité, la speechiness ou la valence, on joint `tracks_audio_nul` sur `track_id` et on exclut `audio_nul == TRUE`.
+
+**Limite** : `tempo`, `danceability`, `speechiness` et `valence` d'origine ne sont pas modifiées. Les tempos hors bornes (trop lents ou trop rapides) ne sont pas corrigés.
+
+### Loudness positif
+
+```{r}
+tracks_par_morceau |> count(loudness > 0)
+```
+
+```{r}
+tracks_par_morceau |>
+  filter(loudness > 0) |>
+  select(track_name, artists, loudness, energy, duree_s) |>
+  arrange(desc(loudness))
+```
+
+**Résultat** : 68 morceaux (0,08 %) ont un `loudness` positif, avec un maximum de +4,53 dB. Les premières lignes sont des morceaux à `energy` très élevée.
+
+**Interprétation** : ce sont probablement des morceaux très compressés. Les dépassements sont faibles et ne sont pas une erreur manifeste.
+
+**Décision** : valeurs conservées, sans correction ni indicateur.
