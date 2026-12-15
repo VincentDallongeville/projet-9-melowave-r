@@ -517,3 +517,106 @@ tracks_par_morceau |>
     y = "Nombre de morceaux"
   )
 ```
+## Interprétation globale des distributions
+
+**Résultat** : la grille de 11 histogrammes montre des formes très différentes selon les variables.
+
+- Cloche, quasi symétrique : `danceability`, `tempo` (centré vers 125 bpm) et `duree_s` si l'on exclut les morceaux de plus de 10 minutes.
+- Asymétrie à gauche : `energy` (masse vers les fortes valeurs) et `loudness` (masse vers −6 dB, longue queue vers les valeurs très négatives).
+- Concentration près de 0 avec queue à droite : `acousticness`, `speechiness`, `liveness` (pic vers 0,1 et petite bosse vers 0,3) et `duree_s` avec ses morceaux très longs.
+- Deux bords : `instrumentalness`, avec une très forte concentration à 0 et une petite bosse entre 0,8 et 0,95.
+- Multimodale : `popularity_max`, avec un pic à 0 puis des reliefs vers 22 et 40.
+- Étalée, quasi uniforme : `valence`, sans pic net.
+
+**Interprétation** : seules quelques variables ont une forme proche d'une cloche. La plupart sont asymétriques, bornées entre 0 et 1, ou concentrées près d'une valeur. Ces formes orientent la suite : le test de normalité et le choix de la méthode de corrélation devront en tenir compte.
+
+**Limite** : Les valeurs inhabituelles de `tempo` (0 bpm) et de `loudness` (au-dessus de 0 dB) restent à examiner avec les valeurs aberrantes.
+
+# 14. Valeurs aberrantes
+## Construction des bornes
+
+```{r}
+stats_numeriques <- stats_numeriques |>
+  mutate(
+    borne_basse = q1 - (1.5 * iqr),
+    borne_haute = q3 + (1.5 * iqr)
+  )
+
+stats_numeriques |>
+  select(variable, minimum, borne_basse, q1, q3, borne_haute, maximum)
+```
+
+## Recherche des tracks aberrants
+```{r}
+tracks_aberrants <- tracks_analyse_numerique |>
+  left_join(
+    stats_numeriques |> select(variable, borne_basse, borne_haute),
+    by = "variable"
+  )
+
+nrow(tracks_analyse_numerique)
+nrow(tracks_aberrants)
+sum(is.na(tracks_aberrants$borne_basse))
+```
+## Ajout des colonnes d'indicateurs
+
+```{r}
+tracks_aberrants <- tracks_aberrants |>
+  mutate(
+    sous_borne_basse = valeur < borne_basse,
+    au_dessus_borne_haute = valeur > borne_haute
+  )
+
+nrow(tracks_aberrants)
+sum(is.na(tracks_aberrants$sous_borne_basse))
+```
+
+## Comptage des valeurs aberrantes
+```{r}
+recap_aberrants <- tracks_aberrants |>
+  group_by(variable) |>
+  summarise(
+    n_bas = sum(sous_borne_basse, na.rm = TRUE),
+    n_haut = sum(au_dessus_borne_haute, na.rm = TRUE), 
+    n_total = n_bas + n_haut,
+    part_pct = round(n_total *100 / n(), 2),
+    .groups = "drop"
+  )
+
+recap_aberrants
+```
+
+**Résultat** : aucun morceau hors bornes pour `acousticness`, `energy` et `valence`. Peu de cas pour `popularity_max` (11), `danceability` (474) et `tempo` (514). Davantage pour `loudness` (5 026 ; 5,6 %), `duree_s` (4 225 ; 4,71 %), `liveness` (7,78 %), `speechiness` (11,86 %) et `instrumentalness` (19 613 ; 21,86 %).
+
+**Interprétation** : pour `instrumentalness` et `speechiness`, les morceaux signalés forment un groupe réel et non des anomalies. La règle de l'IQR convient mal aux variables concentrées près de 0 ou à deux groupes.
+
+**Limite** : une valeur hors bornes n'est pas une erreur. Les lignes sont marquées, aucune n'est supprimée. Les cas inhabituels de `tempo` (0 bpm) et de `loudness` (au-dessus de 0 dB) restent à examiner.
+
+## Examen des cas inhabituels
+
+```{r}
+tracks_par_morceau |> count(tempo == 0)
+```
+
+### Recherche d'un lien pour les morceaux à 0 tempo
+```{r}
+tracks_par_morceau |>
+  filter(tempo == 0) |>
+  select(track_name, artists, duree_s, instrumentalness, time_signature)
+```
+
+### Vérification des time_signatures pour les tempos à 0
+```{r}
+tracks_par_morceau |>
+  filter(tempo == 0) |>
+  count(time_signature)
+```
+
+### Croisement entre time_signature et tempo à 0
+```{r}
+tracks_par_morceau |>
+  count(time_signature == 0, tempo == 0)
+```
+**Résultat** : 157 morceaux (0,17%) ont un tempo de 0 bpm, et tous ont aussi time_signature à 0.
+
+**Interprétation** : un tempo de 0 est impossible, donc c'est probablement une analyse rythmique qui a échoué.
