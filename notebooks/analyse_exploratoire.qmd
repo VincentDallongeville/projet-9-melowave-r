@@ -16,6 +16,7 @@ Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres). Objectif : m
 #| warning: false
 library(tidyverse)
 library(here)
+library(e1071)
 ```
 
 ```{r}
@@ -693,3 +694,205 @@ tracks_par_morceau |>
 **Interprétation** : ce sont probablement des morceaux très compressés. Les dépassements sont faibles et ne sont pas une erreur manifeste.
 
 **Décision** : valeurs conservées, sans correction ni indicateur.
+
+# 15. Asymétrie et aplatissement
+## Skewness et Kurtosis
+```{r}
+formes_distributions <- tracks_analyse_numerique |>
+  group_by(variable) |>
+  summarise(
+    asymetrie = skewness(valeur, na.rm = TRUE),
+    aplatissement = kurtosis(valeur, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(desc(abs(asymetrie)))
+
+formes_distributions
+```
+Repères : asymétrie proche de 0 = distribution symétrique, positive = queue à droite, négative = queue à gauche. Aplatissement (excès) : 0 pour une loi normale, positif = queues lourdes, négatif = distribution plus aplatie.
+**Résultat** :
+- `duree_s` (asymétrie 11,1 ; aplatissement 332), `speechiness` (4,55 ; 26,6), `liveness` (2,06 ; 4,07) et `loudness` (−1,96 ; 5,47) sont fortement asymétriques, avec des queues lourdes.
+- `instrumentalness` (1,56) est asymétrique, mais son aplatissement est faible (0,68).
+- `acousticness` (0,66) et `energy` (−0,56) sont modérément asymétriques.
+- `danceability` (−0,40), `tempo` (0,18), `valence` (0,13) et `popularity_max` (0,07) sont proches de la symétrie.
+
+**Interprétation** :
+- Une asymétrie positive indique une queue à droite, une asymétrie négative une queue à gauche (`loudness`, `energy`).
+- Pour `duree_s`, `speechiness`, `liveness` et `loudness`, quelques valeurs extrêmes pèsent beaucoup, ce qui confirme les histogrammes.
+- `instrumentalness` correspond à deux groupes (une forte concentration à 0 et une petite bosse vers 0,8-0,95) plutôt qu'à une queue étirée.
+- `valence` (−1,05) et `popularity_max` (−0,77) sont plus aplaties qu'une cloche.
+- - Peu de variables ont une forme proche d'une cloche : la normalité sera probablement rejetée pour la plupart. Les méthodes qui ne supposent pas la normalité (Spearman, Kruskal-Wallis) seront à envisager.
+
+**Limite** :
+
+- Une asymétrie proche de 0 n'implique pas la normalité : `popularity_max` est quasi symétrique, mais son pic à 0 et ses reliefs ne ressemblent pas à une cloche.
+- L'asymétrie et l'aplatissement de `duree_s` dépendent de quelques morceaux très longs, conservés (section 14).
+- `tempo` contient encore les 157 valeurs à 0 de la section 14 ; leur effet est faible vu leur nombre.
+
+# 16. Boites à moustaches
+```{r}
+tracks_analyse_numerique |>
+  ggplot(aes(x = valeur)) +
+  geom_boxplot(fill = "#F5F0E8", color = "#D4891A",
+               outlier.size = 0.5, outlier.alpha = 0.3) +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  labs(
+    title = "Boîtes à moustaches des variables numériques",
+    x = "Valeur"
+  ) +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+**Résultat** :
+- Aucune valeur isolée pour `acousticness`, `energy` et `valence` : les boîtes sont larges et les moustaches couvrent presque toute l'étendue des valeurs.
+- `popularity_max` : quelques valeurs isolées vers 95-100 seulement, côté haut.
+- `danceability` : quelques valeurs isolées côté bas (proches de 0). `tempo` : quelques valeurs isolées vers 0 et 30-35 bpm, et vers 200-245 bpm.
+- `loudness` : de nombreuses valeurs isolées côté bas (jusqu'à environ −50 dB) et quelques valeurs au-dessus de 0 dB.
+- `duree_s`, `speechiness`, `liveness` et `instrumentalness` : boîte étroite près de 0 (ou autour de 200 s pour la durée), avec une longue série de valeurs isolées à droite.
+
+**Interprétation** :
+- Les boîtes à moustaches confirment les asymétries mesurées : queue à droite pour la durée, `speechiness`, `liveness` et `instrumentalness`, queue à gauche pour `loudness`.
+- Pour `instrumentalness`, la médiane est collée à 0 : la majorité des morceaux a peu de contenu instrumental pur, et les valeurs isolées forment le groupe des morceaux instrumentaux, pas des anomalies.
+- Les valeurs isolées de `tempo` à 0 correspondent au groupe de 157 morceaux de la section 14.
+- Pour `speechiness` et `liveness`, les valeurs isolées sont probablement des morceaux parlés ou enregistrés en public, donc des cas réels.
+
+# 17. Vérification de la normalité
+
+## Shapiro-Wilk
+### Préparation de l'échantillon
+```{r}
+set.seed(123)
+
+echantillon_normalite <- tracks_par_morceau |>
+  slice_sample(n = 5000) |>
+  select(popularity_max, duree_s, danceability, energy, loudness,
+         speechiness, acousticness, instrumentalness, liveness,
+         valence, tempo) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "valeur")
+```
+
+### Test Shapiro-Wilk
+```{r}
+resultats_shapiro <- echantillon_normalite |>
+  group_by(variable) |>
+  summarise(
+    W       = unname(shapiro.test(valeur)$statistic),
+    p_value = shapiro.test(valeur)$p.value,
+    .groups = "drop"
+  ) |>
+  arrange(W)
+
+resultats_shapiro
+```
+**Résultat** :
+- La normalité est rejetée pour les 11 variables (p-values toutes inférieures à 1e-20).
+- Les variables les plus éloignées d'une loi normale sont `speechiness` (W = 0,50), `instrumentalness` (0,57), `duree_s` (0,63) et `liveness` (0,72).
+- `tempo` (0,987), `danceability` (0,983) et `popularity_max` (0,974) sont les plus proches d'une cloche.
+
+**Interprétation** :
+- L'ordre des variables suit celui de l'asymétrie (section 15) : les plus asymétriques ont les W les plus bas.
+- Le rejet de la normalité pour toutes les variables est attendu avec 5 000 valeurs : le test détecte de très petits écarts.
+
+**Limite** :
+- Le test est réalisé sur un échantillon aléatoire de 5 000 morceaux (graine 123), car `shapiro.test()` est limité à 5 000 valeurs.
+- Avec un échantillon de cette taille, la p-value seule n'est pas suffisante pour choisir un test : W et le graphique sont plus utiles.
+
+## QQ-Plot
+```{r}
+echantillon_normalite |>
+  ggplot(aes(sample = valeur)) +
+  geom_qq(size = 0.4, alpha = 0.4, color = "#D4891A") +
+  geom_qq_line(color = "black") +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  labs(
+    title = "QQ-plot des variables numériques (échantillon de 5 000 morceaux)",
+    x = "Quantiles théoriques",
+    y = "Quantiles observés"
+  )
+```
+**Résultat** :
+- `tempo` suit presque la droite de référence entre 60 et 200 bpm. Les écarts se situent aux extrêmes (valeurs à 0 et vers 50 bpm).
+- `danceability` suit la droite au centre, avec de légers écarts aux deux extrémités.
+- `energy`, `valence` et `popularity_max` suivent la droite au centre, mais les points s'aplatissent aux bords (palier à 1 pour `energy` et `valence`, palier à 0 pour `popularity_max`).
+- `acousticness` forme un S, avec des paliers à 0 et à 1.
+- `loudness` s'écarte nettement de la droite côté gauche (valeurs très négatives).
+- `duree_s` suit la droite jusqu'à environ 500 s, puis les points s'envolent vers les morceaux très longs.
+- `liveness`, `speechiness` et `instrumentalness` s'éloignent fortement de la droite, avec une montée brutale pour les valeurs élevées.
+
+**Interprétation** :
+- Les variables qui suivent le mieux la droite sont `tempo` et `danceability`, ce qui correspond à leur W le plus élevé (0,987 et 0,983).
+- Pour les variables bornées entre 0 et 1, les paliers aux extrémités sont normaux : une loi normale n'a pas de bornes, ces variables ne peuvent donc pas en suivre une.
+- `speechiness`, `instrumentalness`, `duree_s` et `liveness` sont les plus éloignées, comme dans le test de Shapiro-Wilk et dans l'asymétrie (section 15).
+- Aucune variable ne peut être considérée comme normale. Pour la suite, on privilégie les méthodes qui ne supposent pas la normalité : Spearman pour les corrélations, Kruskal-Wallis pour comparer la popularité selon le genre.
+
+**Limite** :
+- Le test et le graphique portent sur un échantillon aléatoire de 5 000 morceaux, pas sur les 89 740.
+- Avec un grand nombre de lignes, les méthodes paramétriques résistent mieux aux écarts à la normalité qu'on ne le penserait. Ce choix reste prudent, et il est cohérent avec les consignes (Kruskal-Wallis si la normalité est rejetée).
+- Les paliers à 0 (popularité, valeurs à 0 de `tempo`) faussent la lecture du bas de la droite sur ces variables.
+
+# 18. Corrélation 
+## Création de la table de travail
+```{r}
+tracks_correlation <- tracks_par_morceau |>
+  left_join(tracks_audio_nul |> select(track_id, audio_nul),
+            by = "track_id") |>
+  filter(audio_nul == FALSE) |>
+  select(danceability, energy, loudness, speechiness, acousticness,
+         instrumentalness, liveness, valence, tempo)
+
+# Contrôles
+nrow(tracks_par_morceau)
+nrow(tracks_correlation)
+nrow(tracks_par_morceau) - nrow(tracks_correlation)
+```
+
+## Création de la matrice
+```{r}
+matrice_spearman <- cor(tracks_correlation, method = "spearman")
+
+round(matrice_spearman, 2)
+```
+
+## Création d'une Heatmap représentative
+```{r}
+matrice_spearman |>
+  as.data.frame() |>
+  rownames_to_column("variable_1") |>
+  pivot_longer(-variable_1, names_to = "variable_2", values_to = "rho") |>
+  ggplot(aes(x = variable_2, y = variable_1, fill = rho)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(rho, 2)), size = 3) +
+  scale_fill_gradient2(low = "#2C6E9B", mid = "white", high = "#D4891A",
+                       midpoint = 0, limits = c(-1, 1)) +
+  labs(
+    title = "Corrélation de Spearman entre les variables audio",
+    x = NULL, y = NULL, fill = "rho"
+  ) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+**Résultat** :
+- Trois liens forts ou assez forts : `energy` et `loudness` (0,75), `energy` et `acousticness` (−0,71), `loudness` et `acousticness` (−0,54).
+- Trois liens modérés : `danceability` et `valence` (0,47), `energy` et `speechiness` (0,35), `instrumentalness` et `valence` (−0,33).
+- Les autres paires ont une corrélation faible (|rho| < 0,3). `tempo` et `liveness` sont presque indépendants des autres variables.
+
+**Interprétation** :
+- Un morceau énergique est en général fort en volume et peu acoustique.
+- Les morceaux dansants ont tendance à être plus joyeux (`valence`), alors que les morceaux instrumentaux sont plutôt moins joyeux.
+- `energy` et `loudness` mesurent en partie la même chose : ces deux variables apportent une information proche.
+
+**Limite** :
+- Une corrélation décrit un lien entre deux variables, pas une cause.
+- Spearman mesure un lien dans le même sens, pas forcément en ligne droite.
+- Avec près de 90 000 morceaux, presque tous les liens sont significatifs : seule la valeur de rho renseigne sur leur force.
+
+## Test de paires
+### Energy - Loudness
+```{r}
+test_energy_loudness <- cor.test(
+  tracks_correlation$energy,
+  tracks_correlation$loudness,
+  method = "spearman"
+)
+
+test_energy_loudness
+```
+
