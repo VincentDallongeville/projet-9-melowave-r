@@ -721,7 +721,7 @@ Repères : asymétrie proche de 0 = distribution symétrique, positive = queue �
 - Pour `duree_s`, `speechiness`, `liveness` et `loudness`, quelques valeurs extrêmes pèsent beaucoup, ce qui confirme les histogrammes.
 - `instrumentalness` correspond à deux groupes (une forte concentration à 0 et une petite bosse vers 0,8-0,95) plutôt qu'à une queue étirée.
 - `valence` (−1,05) et `popularity_max` (−0,77) sont plus aplaties qu'une cloche.
-- - Peu de variables ont une forme proche d'une cloche : la normalité sera probablement rejetée pour la plupart. Les méthodes qui ne supposent pas la normalité (Spearman, Kruskal-Wallis) seront à envisager.
+- Peu de variables ont une forme proche d'une cloche : la normalité sera probablement rejetée pour la plupart. Les méthodes qui ne supposent pas la normalité (Spearman, Kruskal-Wallis) seront à envisager.
 
 **Limite** :
 
@@ -729,7 +729,7 @@ Repères : asymétrie proche de 0 = distribution symétrique, positive = queue �
 - L'asymétrie et l'aplatissement de `duree_s` dépendent de quelques morceaux très longs, conservés (section 14).
 - `tempo` contient encore les 157 valeurs à 0 de la section 14 ; leur effet est faible vu leur nombre.
 
-# 16. Boites à moustaches
+# 16. Boîtes à moustaches
 ```{r}
 tracks_analyse_numerique |>
   ggplot(aes(x = valeur)) +
@@ -829,6 +829,9 @@ echantillon_normalite |>
 - Avec un grand nombre de lignes, les méthodes paramétriques résistent mieux aux écarts à la normalité qu'on ne le penserait. Ce choix reste prudent, et il est cohérent avec les consignes (Kruskal-Wallis si la normalité est rejetée).
 - Les paliers à 0 (popularité, valeurs à 0 de `tempo`) faussent la lecture du bas de la droite sur ces variables.
 
+
+**Conclusion** : la normalité est rejetée pour les 11 variables. On utilise donc des méthodes qui ne supposent pas la normalité : Spearman pour les corrélations et Kruskal-Wallis pour comparer la popularité selon le genre.
+
 # 18. Corrélation 
 ## Création de la table de travail
 ```{r}
@@ -844,6 +847,7 @@ nrow(tracks_par_morceau)
 nrow(tracks_correlation)
 nrow(tracks_par_morceau) - nrow(tracks_correlation)
 ```
+**Résultat** : `tracks_correlation` compte 89 583 lignes, soit les 89 740 morceaux moins les 157 morceaux `audio_nul`.
 
 ## Création de la matrice
 ```{r}
@@ -895,4 +899,469 @@ test_energy_loudness <- cor.test(
 
 test_energy_loudness
 ```
+**Hypothèses** : H0 : il n'y a pas de lien entre `energy` et `loudness` (rho = 0). H1 : il y a un lien (rho ≠ 0). Seuil retenu : 0,05.
 
+**Résultat** : rho de Spearman = 0,75 ; p-value inférieure à 2,2e-16.
+
+**Interprétation** : on rejette H0. Le lien est positif et fort : les morceaux les plus énergiques sont aussi les plus forts en volume. La p-value est quasi nulle, mais l'importance du lien se lit dans le rho (0,75).
+
+```{r}
+set.seed(123)
+
+tracks_correlation |>
+  slice_sample(n = 5000) |>
+  ggplot(aes(x = energy, y = loudness)) +
+  geom_point(alpha = 0.3, size = 0.8, color = "#D4891A") +
+  geom_smooth(method = "lm", color = "black", se = FALSE) +
+  labs(
+    title = "Energy et loudness (échantillon de 5 000 morceaux)",
+    x = "Energy", y = "Loudness (dB)"
+  )
+```
+**Résultat** : les points montent de gauche à droite : plus `energy` augmente, plus `loudness` est élevé. La montée est plus rapide pour les faibles valeurs d'`energy` (de 0 à 0,4) puis ralentit : au-delà de 0,6, la plupart des morceaux sont entre −10 et 0 dB. Les points sont beaucoup plus dispersés pour les faibles valeurs d'`energy` que pour les fortes.
+
+**Interprétation** : le graphique confirme le lien positif et fort mesuré par Spearman (rho = 0,75). La relation est croissante mais pas parfaitement linéaire : la droite de régression passe sous la zone la plus dense pour les valeurs moyennes à élevées. C'est le cas où une corrélation de rangs est plus adaptée qu'une corrélation linéaire. Pour MeloWave, ces deux variables décrivent en partie la même chose : pour résumer le profil sonore d'un morceau.
+
+**Limite** : la droite est tracée sur un échantillon de 5 000 morceaux et sert à visualiser la tendance, pas à calculer le rho. Quelques morceaux isolés ont un volume très faible malgré une énergie élevée (en bas à droite) ; ils sont conservés.
+
+**Conclusion pour le comité** : oui, les caractéristiques audio sont liées entre elles. Le lien le plus fort est celui entre `energy` et `loudness` (rho = 0,75) : un morceau énergique est aussi un morceau fort en volume. `energy` est aussi liée négativement à `acousticness` (−0,71) : les morceaux énergiques sont rarement acoustiques. Les autres liens sont plus faibles, et `tempo` et `liveness` sont presque indépendants des autres variables.
+
+
+# 19. Statistiques descriptives des variables catégorielles
+
+## Contenu explicite
+
+
+```{r}
+repartition_explicit <- tracks_par_morceau |>
+  count(explicit) |>
+  mutate(part_pct = round(100 * n / sum(n), 2))
+
+repartition_explicit
+
+# Contrôle : la somme des effectifs doit être égale au nombre de morceaux
+sum(repartition_explicit$n) == nrow(tracks_par_morceau)
+```
+**Résultat** : sur les 89 740 morceaux, 7 704 sont signalés comme explicites (8,58 %) et 82 036 ne le sont pas (91,42 %).
+
+**Interprétation** : environ un morceau sur douze est explicite. Le catalogue est donc majoritairement composé de morceaux sans mention explicite.
+
+**Limite** : le signalement vient des maisons de disques. « Non explicite » veut dire « non signalé », pas forcément « sans contenu explicite ».
+
+
+## Nombre de morceaux par genre
+```{r}
+morceaux_par_genre <- tracks_clean |>
+  count(track_genre, sort = TRUE)
+
+# Contrôles
+nrow(morceaux_par_genre)
+sum(morceaux_par_genre$n) == nrow(tracks_clean)
+
+summary(morceaux_par_genre$n)
+head(morceaux_par_genre, 5)
+tail(morceaux_par_genre, 5)
+```
+**Résultat** : les 114 genres comptent entre 904 (`romance`) et 1 000 morceaux, avec une médiane de 999. Plusieurs genres atteignent exactement 1 000 morceaux (`acoustic`, `british`, `country`, `disco`, `electronic`). Les plus faibles sont `romance` (904), `classical` (933), `german` (963), `dance` (965) et `honky-tonk` (981).
+
+**Interprétation** : le catalogue est quasi équilibré entre genres : chaque genre compte environ 1 000 morceaux.
+
+
+# 20. Classements : artistes et morceaux
+## Artistes les plus présents
+
+```{r}
+artistes_morceaux <- tracks_par_morceau |>
+  filter(!is.na(artists)) |>
+  select(track_id, artists, popularity_max) |>
+  separate_longer_delim(artists, delim = ";") |>
+  rename(artiste = artists) |>
+  distinct(track_id, artiste, .keep_all = TRUE)
+
+# Contrôles
+nrow(tracks_par_morceau)
+n_distinct(artistes_morceaux$track_id)
+nrow(artistes_morceaux)
+n_distinct(artistes_morceaux$artiste)
+```
+**Résultat** : les 89 740 morceaux donnent 123 424 couples (morceau, artiste), soit 29 858 artistes distincts. Aucun morceau n'est perdu : tous les `track_id` sont toujours présents.
+
+**Interprétation** : les featurings ajoutent environ 33 700 lignes (123 424 − 89 740). Un morceau avec plusieurs artistes est donc compté une fois pour chacun d'eux.
+
+**Limite** : le filtre sur les artistes manquants ne retire aucune ligne (la seule ligne sans artiste a été exclue en section 5). Deux artistes homonymes, ou un même artiste écrit de deux façons, ne sont pas distingués : le comptage se fait sur le nom.
+
+```{r}
+top_artistes_presents <- artistes_morceaux |>
+  count(artiste, sort = TRUE) |>
+  slice_head(n = 15)
+
+top_artistes_presents
+
+top_artistes_presents |>
+  ggplot(aes(x = n, y = fct_reorder(artiste, n))) +
+  geom_col(fill = "#D4891A") +
+  labs(
+    title = "Les 15 artistes les plus présents dans le catalogue",
+    x = "Nombre de morceaux",
+    y = NULL
+  )
+```
+**Résultat** : George Jones (332 morceaux), Pritam (323) et Wolfgang Amadeus Mozart (305) sont les artistes les plus présents, devant Arijit Singh (259) et Hank Williams (243). À partir de la 6e place, les effectifs tombent à 140-170 morceaux (`my little airport`, `Glee Cast`, `Hillsong Worship`, `BTS`, `Linkin Park`, `The Beatles`...).
+
+**Interprétation** : les trois premiers artistes ont deux fois plus de morceaux que la plupart des artistes du top 15. Le haut du classement mélange des artistes de styles variés, ce qui est cohérent avec un catalogue équilibré par genre.
+
+## Artistes les plus populaires
+**Objectif** : classer les artistes par popularité moyenne, avec un nombre minimal de morceaux pour que la moyenne soit fiable. Table utilisée : `artistes_morceaux` (un morceau, un artiste, avec `popularity_max`).
+```{r}
+stats_artistes <- artistes_morceaux |>
+  group_by(artiste) |>
+  summarise(
+    n_morceaux = n(),
+    popularite_moyenne = mean(popularity_max),
+    .groups = "drop"
+  )
+
+# Combien d'artistes restent selon le seuil choisi ?
+tibble(seuil = c(1, 3, 5, 10, 20)) |>
+  mutate(n_artistes = map_int(seuil, ~ sum(stats_artistes$n_morceaux >= .x)))
+
+```
+**Résultat (seuils testés)** : de 29 858 artistes sans minimum, il en reste 6 067 avec au moins 5 morceaux, 2 717 avec au moins 10 et 1 033 avec au moins 20. Seuil retenu : 10 (compromis entre fiabilité de la moyenne et nombre d'artistes conservés). Le classement change selon le seuil.
+
+```{r}
+seuil_min_morceaux <- 10
+
+top_artistes_populaires <- stats_artistes |>
+  filter(n_morceaux >= seuil_min_morceaux) |>
+  arrange(desc(popularite_moyenne)) |>
+  slice_head(n = 15)
+
+top_artistes_populaires
+
+# Contrôle : artistes retenus et exclus
+sum(stats_artistes$n_morceaux >= seuil_min_morceaux)
+sum(stats_artistes$n_morceaux <  seuil_min_morceaux)
+```
+
+```{r}
+top_artistes_populaires |>
+  ggplot(aes(x = popularite_moyenne, y = fct_reorder(artiste, popularite_moyenne))) +
+  geom_col(fill = "#D4891A") +
+  labs(
+    title = "Les 15 artistes les plus populaires (au moins 10 morceaux)",
+    x = "Popularité moyenne (0 à 100)",
+    y = NULL
+  )
+```
+**Résultat** : parmi les artistes ayant au moins 10 morceaux, Frank Ocean arrive en tête avec une popularité moyenne de 74,1 (21 morceaux), devant Radiohead (73,5 ; 11 morceaux) et The Neighbourhood (73,5 ; 27 morceaux). Le 15e, Dr. Dre, est à 68,9. Les artistes classés ont entre 10 et 43 morceaux (BLACKPINK en compte 43).
+
+**Interprétation** : la popularité moyenne de ces 15 artistes (entre 68,9 et 74,1) est plus de deux fois supérieure à celle de l'ensemble du catalogue (moyenne de 33,2, section 12). Les écarts à l'intérieur du top 15 sont faibles (environ 5 points entre le premier et le quinzième).
+
+## Morceaux les plus populaires
+```{r}
+top_morceaux_populaires <- tracks_par_morceau |>
+  select(track_name, artists, popularity_max) |>
+  slice_max(popularity_max, n = 15)
+
+top_morceaux_populaires
+```
+**Résultat** : « Unholy (feat. Kim Petras) » (Sam Smith ; Kim Petras) est le morceau le plus populaire du catalogue, avec 100. Il est suivi de « Quevedo: Bzrp Music Sessions, Vol. 52 » (99) puis de « I'm Good (Blue) » et « La Bachata » (98). Le classement compte 18 morceaux : cinq sont à égalité à 93 et sont tous affichés. Bad Bunny apparaît 6 fois sur 18.
+
+**Interprétation** : un seul artiste occupe un tiers du classement. Ce classement ne recoupe presque pas celui des artistes les plus populaires : seul The Neighbourhood figure dans les deux (avec « Sweater Weather »). Un artiste peut donc être très populaire en moyenne sans avoir un des morceaux les plus écoutés, et inversement.
+
+**Limite** : le classement compte 18 morceaux pour garder les morceaux à égalité à 93. La popularité est un instantané des écoutes récentes.
+
+
+# 21. Profil audio de genres contrastés
+## Choix des genres
+```{r}
+profil_genres <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(
+    n_morceaux = n(),
+    energy_moy = mean(energy),
+    acousticness_moy = mean(acousticness),
+    .groups = "drop"
+  ) |>
+  arrange(desc(energy_moy))
+
+head(profil_genres, 5)
+tail(profil_genres, 5)
+nrow(profil_genres)
+
+profil_genres_complet <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(
+    danceability_moy = mean(danceability),
+    valence_moy      = mean(valence),
+    speechiness_moy  = mean(speechiness),
+    .groups = "drop"
+  )
+
+profil_genres_complet |> arrange(desc(danceability_moy)) |> head(3)
+profil_genres_complet |> arrange(desc(valence_moy))      |> head(3)
+profil_genres_complet |> arrange(desc(speechiness_moy))  |> head(3)
+```
+
+```{r}
+genres_choisis <- c("death-metal", "classical", "kids", "salsa")
+
+profil_radar <- tracks_clean |>
+  filter(track_genre %in% genres_choisis) |>
+  group_by(track_genre) |>
+  summarise(
+    across(c(energy, acousticness, danceability, valence,
+             speechiness, instrumentalness), mean),
+    .groups = "drop"
+  )
+
+profil_radar
+
+# Contrôle : un genre par ligne, aucun genre perdu
+nrow(profil_radar) == length(genres_choisis)
+```
+**Choix des genres** : quatre genres s'opposent chacun sur au moins une dimension. `death-metal` a l'énergie moyenne la plus élevée du catalogue (0,931) et presque aucune acoustique (0,007). `classical` fait l'inverse (énergie 0,195 ; acousticness 0,917). `kids` est le genre le plus dansant (0,779). `salsa` est le plus joyeux (valence 0,815).
+
+**Résultat** : `classical` se distingue aussi par une instrumentalness élevée (0,608), contre 0,013 à 0,276 pour les autres genres. `kids` cumule danceability (0,779), valence (0,681) et speechiness (0,153, la plus forte des quatre). `salsa` est à la fois joyeux, énergique (0,724) et moyennement acoustique (0,469). `death-metal` est le plus sombre (valence 0,248).
+
+**Limite** : les genres sont choisis d'après les extrêmes de quelques variables ; ce n'est pas un échantillon représentatif des 114 genres.
+
+```{r}
+profil_genres_radar <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(
+    across(c(energy, acousticness, danceability, valence,
+             speechiness, instrumentalness), mean),
+    .groups = "drop"
+  ) |>
+  mutate(across(-track_genre, ~ percent_rank(.x))) |>
+  filter(track_genre %in% genres_choisis)
+
+profil_genres_radar
+```
+**Méthode** : chaque variable est exprimée en rang parmi les 114 genres (0 = genre le plus bas du catalogue, 1 = le plus haut). Ce choix évite qu'un cas extrême (`comedy` en `speechiness`) écrase les autres genres.
+
+**Résultat** : `death-metal` est premier en `energy` (1) et dernier en `acousticness` (0). `classical` fait l'inverse, avec aussi une `instrumentalness` très haute (0,938). `kids` est premier en `danceability` (1) et très haut en `valence` (0,929) et en `speechiness` (0,973). `salsa` est premier en `valence` (1), avec une `danceability` élevée (0,814).
+
+```{r}
+# Radar : coord_polar() trace des arcs ; on force des segments droits
+coord_radar <- function(...) {
+  coord <- coord_polar(...)
+  coord$is_linear <- function(coord) TRUE
+  coord
+}
+
+profil_genres_radar |>
+  pivot_longer(-track_genre, names_to = "variable", values_to = "rang") |>
+  mutate(variable = factor(variable,
+                           levels = c("energy", "acousticness", "danceability",
+                                      "valence", "speechiness", "instrumentalness"))) |>
+  ggplot(aes(x = variable, y = rang, group = track_genre,
+             color = track_genre, fill = track_genre)) +
+  geom_polygon(alpha = 0.15, linewidth = 1) +
+  coord_radar() +
+  scale_y_continuous(limits = c(0, 1)) +
+  scale_color_manual(values = c("#D4891A", "#2C6E9B", "#6B8E23", "#8B3A62")) +
+  scale_fill_manual(values = c("#D4891A", "#2C6E9B", "#6B8E23", "#8B3A62")) +
+  labs(
+    title = "Profil audio de quatre genres contrastés",
+    subtitle = "Rang de chaque genre parmi les 114 (0 = le plus bas, 1 = le plus haut)",
+    color = "Genre", fill = "Genre", x = NULL, y = NULL
+  )
+```
+
+**Résultat** : les quatre genres ont des profils très différents. `death-metal` (bleu) est premier en `energy`, dernier en `acousticness`, et haut en `speechiness` (0,87) et `instrumentalness` (0,81). `classical` (orange) se résume à deux pointes : `acousticness` (1) et `instrumentalness` (0,94), avec des valeurs faibles ailleurs. `kids` (vert) est premier en `danceability` et très haut en `valence` (0,93) et `speechiness` (0,97). `salsa` (violet) est premier en `valence`, avec une `danceability` élevée (0,81) et une `acousticness` moyenne à haute (0,74).
+
+**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` se rejoignent sur l'`instrumentalness`, ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Pour MeloWave, ces profils montrent que le genre est un bon indicateur du son d'un morceau, ce qui aide à positionner un morceau auprès de bonnes playlists ou d'un public cible.
+
+**Limite** : le graphique représente des moyennes par genre, sans tenir compte de la variabilité à l'intérieur d'un genre. Les valeurs sont des rangs parmi les 114 genres : elles montrent la position relative, pas l'écart réel (deux genres voisins en rang peuvent différer nettement en valeur). Quatre genres ont été choisis pour leurs contrastes et ne représentent pas les 114.
+
+
+# 22. Test du comité : la popularité diffère-t-elle selon le genre ?
+**Question** : la popularité d'un morceau dépend-elle de son genre ?
+
+**Test choisi** : Kruskal-Wallis. La normalité est rejetée (section 17) et la popularité compte 14,0 % de zéros, avec une forme multimodale ; un test fondé sur les rangs est donc plus adapté qu'une ANOVA.
+
+**Hypothèses** : H0 : la popularité est distribuée de la même façon dans les 114 genres. H1 : au moins un genre diffère. Seuil : 0,05.
+
+```{r}
+test_kw <- kruskal.test(popularity ~ track_genre, data = tracks_clean)
+test_kw
+
+# Taille d'effet : eta carré basé sur H
+H <- unname(test_kw$statistic)
+k <- n_distinct(tracks_clean$track_genre)
+n <- nrow(tracks_clean)
+
+eta2_kw <- (H - k + 1) / (n - k)
+eta2_kw
+```
+**Résultat** : Kruskal-Wallis, H = 30 955, 113 degrés de liberté, p-value < 2,2e-16. Taille d'effet (eta carré basé sur H) : 0,27.
+
+**Interprétation** : on rejette H0 : la popularité n'est pas distribuée de la même façon dans tous les genres. La p-value est quasi nulle, mais avec plus de 113 000 lignes elle le serait pour un écart minime. C'est la taille d'effet qui compte : le genre explique environ 27 % de la variabilité des rangs de popularité, un effet important (repère : plus de 0,14 = grand effet).
+
+**Limite** :
+- Un morceau multi-genre apparaît dans plusieurs groupes (16 299 morceaux sur 89 740) : les groupes ne sont donc pas totalement indépendants, une condition du test.
+- Le test dit qu'au moins un genre diffère, pas lesquels : le graphique montre les extrêmes seulement.
+- La popularité contient 14,0 % de zéros, conservés.
+
+
+```{r}
+mediane_par_genre <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(mediane_pop = median(popularity), .groups = "drop") |>
+  arrange(desc(mediane_pop))
+
+genres_extremes <- bind_rows(
+  head(mediane_par_genre, 10),
+  tail(mediane_par_genre, 10)
+)
+
+genres_extremes
+```
+
+```{r}
+tracks_clean |>
+  filter(track_genre %in% genres_extremes$track_genre) |>
+  ggplot(aes(x = popularity,
+             y = fct_reorder(track_genre, popularity, .fun = median))) +
+  geom_boxplot(fill = "#F5F0E8", color = "#D4891A",
+               outlier.size = 0.5, outlier.alpha = 0.3) +
+  labs(
+    title = "Popularité : les 10 genres les plus et les moins populaires (médiane)",
+    x = "Popularité (0 à 100)",
+    y = NULL
+  )
+```
+**Résultat** : les médianes de popularité vont de 66 (`pop`) à 0. Parmi les 20 genres affichés, les 10 plus populaires ont une médiane de 52 à 66 (`pop`, `k-pop`, `pop-film`, `hip-hop`...). Les 10 moins populaires ont une médiane de 0 à 2 : sept d'entre eux (`country`, `iranian`, `jazz`, `latin`, `rock`, `romance`, `soul`) sont à 0. Plusieurs genres ont des boîtes très larges (`pop`, `dance`, `alternative`, `hip-hop`), avec des morceaux répartis de 0 à plus de 60.
+
+**Interprétation** : la popularité dépend nettement du genre, ce qui confirme le test. Pour les genres à médiane 0, plus de la moitié des morceaux ont une popularité nulle ; la part de zéros par genre est examinée ci-dessous.
+
+**Limite** : le graphique ne montre que les deux extrémités (20 genres sur 114).
+
+```{r}
+zeros_par_genre <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(
+    n_morceaux    = n(),
+    part_zero_pct = round(100 * mean(popularity == 0), 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(part_zero_pct))
+
+head(zeros_par_genre, 10)
+tail(zeros_par_genre, 5)
+summary(zeros_par_genre$part_zero_pct)
+```
+
+```{r}
+tracks_pop_positive <- tracks_clean |>
+  filter(popularity > 0)
+
+# Contrôle : lignes exclues de cette table de travail
+nrow(tracks_clean) - nrow(tracks_pop_positive)
+sum(tracks_clean$popularity == 0)
+
+test_kw_pos <- kruskal.test(popularity ~ track_genre, data = tracks_pop_positive)
+test_kw_pos
+
+H_pos <- unname(test_kw_pos$statistic)
+k_pos <- n_distinct(tracks_pop_positive$track_genre)
+n_pos <- nrow(tracks_pop_positive)
+
+eta2_kw_pos <- (H_pos - k_pos + 1) / (n_pos - k_pos)
+eta2_kw_pos
+```
+**Contrôle de robustesse : popularité > 0**
+
+Les zéros (15 843 lignes, 14,0 %) ne sont pas répartis au hasard : leur part va de 0 % (`comedy`, `forro`, `honky-tonk`) à 68,2 % (`jazz`). Pour tester si l'effet du genre vient seulement de ces zéros, le test est répété sur une table de travail `tracks_pop_positive` (97 706 lignes) ; `tracks_clean` reste inchangée.
+
+| Version | Lignes | H (113 ddl) | p-value | Eta carré |
+|---|---|---|---|---|
+| Toutes les lignes | 113 549 | 30 955 | < 2,2e-16 | 0,27 |
+| Popularité > 0 | 97 706 | 40 413 | < 2,2e-16 | 0,41 |
+
+**Interprétation** : l'effet du genre résiste à l'exclusion des zéros, et il est plus fort sans eux. Les zéros ne créent donc pas la différence entre genres : ils l'atténuent plutôt, en mélangeant dans un même genre des morceaux à 0 et des morceaux populaires. Le genre est donc fortement lié à la popularité (grand effet dans les deux versions) et à la part de morceaux à popularité nulle.
+
+**Limite** :
+- L'origine des zéros reste inconnue (morceaux réellement jamais écoutés, ou valeur non renseignée) ; ils ont été conservés dans l'analyse principale.
+- Les morceaux multi-genres apparaissent dans plusieurs groupes (indépendance non respectée).
+- Le test ne dit pas quels genres diffèrent entre eux.
+
+# 23. Test du comité : la présence de contenu explicite diffère-t-elle selon le genre ?
+**Question** : la proportion de morceaux explicites dépend-elle du genre ?
+**Variables** : `explicit` (qualitative, 2 modalités) et `track_genre` (qualitative, 114 modalités). Table : `tracks_clean`.
+**Test choisi** : khi² d'indépendance, qui compare deux variables qualitatives. Taille d'effet : V de Cramér.
+**Hypothèses** : H0 : la proportion de morceaux explicites est la même dans tous les genres. H1 : elle diffère dans au moins un genre. Seuil : 0,05.
+
+```{r}
+table_explicit_genre <- table(tracks_clean$track_genre, tracks_clean$explicit)
+
+dim(table_explicit_genre)
+sum(table_explicit_genre)
+
+# Condition du khi² : effectifs théoriques
+attendus <- chisq.test(table_explicit_genre)$expected
+min(attendus)
+sum(attendus < 5)
+```
+
+```{r}
+test_chi2 <- chisq.test(table_explicit_genre)
+test_chi2
+
+# Taille d'effet : V de Cramér
+chi2 <- unname(test_chi2$statistic)
+n_total <- sum(table_explicit_genre)
+v_cramer <- sqrt(chi2 / (n_total * (min(dim(table_explicit_genre)) - 1)))
+v_cramer
+```
+
+**Résultat** : khi² d'indépendance, X² = 18 362, 113 degrés de liberté, p-value < 2,2e-16. V de Cramér = 0,40.
+**Conditions** : tableau 114 × 2, 113 549 lignes ; effectif théorique minimal 77,4, aucune case sous 5 : le test est applicable.
+**Interprétation** : on rejette H0 : la proportion de morceaux explicites n'est pas la même dans tous les genres. Le V de Cramér de 0,40 indique un lien moyen à fort (repères avec deux colonnes : 0,3 moyen, 0,5 grand).
+**Limite** :
+- Les morceaux multi-genres apparaissent dans plusieurs lignes (16 299 morceaux sur 89 740) : l'indépendance des observations n'est pas totalement respectée.
+- Le test ne dit pas quels genres diffèrent.
+- Une association n'est pas une cause.
+
+```{r}
+part_explicit_genre <- tracks_clean |>
+  group_by(track_genre) |>
+  summarise(
+    n_morceaux = n(),
+    part_explicit_pct = round(100 * mean(explicit), 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(part_explicit_pct))
+
+head(part_explicit_genre, 10)
+tail(part_explicit_genre, 5)
+summary(part_explicit_genre$part_explicit_pct)
+```
+
+```{r}
+part_explicit_genre |>
+  slice_head(n = 15) |>
+  ggplot(aes(x = part_explicit_pct,
+             y = fct_reorder(track_genre, part_explicit_pct))) +
+  geom_col(fill = "#D4891A") +
+  geom_vline(xintercept = mean(part_explicit_genre$part_explicit_pct),
+             linetype = "dashed") +
+  labs(
+    title = "Part de morceaux explicites : les 15 genres les plus concernés",
+    x = "Morceaux explicites (%)",
+    y = NULL
+  )
+```
+**Résultat** : la part de morceaux explicites va de 0 % (`honky-tonk`, `sleep`, `study`, `tango`, `world-music`) à 65,6 % (`comedy`). Viennent ensuite `emo` (46,5 %), `sad` (45,0 %), `j-dance` (38,9 %), `hardcore` (32,5 %) et `hip-hop` (31,7 %). Le genre médian est à 4,6 %.
+
+**Interprétation** : le lien constaté par le test vient d'un petit nombre de genres très explicites, alors que la plupart ont peu de morceaux explicites (3ᵉ quartile : 10,7 %).
+
+**Limite** : le graphique ne montre que 15 genres sur 114, et `explicit` est un marquage de la plateforme, pas une mesure du contenu.
+
+
+**Synthèse des tests du comité**
+- La popularité diffère fortement selon le genre (Kruskal-Wallis, eta carré = 0,27 ; 0,41 sans les zéros).
+- La part de morceaux explicites diffère fortement selon le genre (khi², V de Cramér = 0,40).
+- Dans les deux cas, le genre est un facteur d'analyse important, avec des écarts concentrés dans certains genres.
