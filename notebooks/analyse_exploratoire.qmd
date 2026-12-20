@@ -1,17 +1,19 @@
 ---
-title: "analyse_exploratoire"
+title: " Projet 9 – MeloWave : analyse exploratoire du catalogue"
 format:
   html:
+    toc: true
+    lang: fr
     embed-resources: true
 editor: visual
 ---
 
-# 1. Objectif et contexte
 
+# 1. Objectif et contexte
 Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres). Objectif : mesurer les anomalies de la table brute, puis construire une table de travail selon des règles d'inclusion et d'exclusion explicites. La table brute n'est jamais modifiée.
 
-# 2. Packages et source brute
 
+# 2. Packages et source brute
 ```{r}
 #| warning: false
 library(tidyverse)
@@ -24,8 +26,8 @@ library(e1071)
 spotify_tracks_raw <- read_csv(here("data_raw","spotify-tracks-dataset-detailed.csv"))
 ```
 
-# 3. Structure et contrôles de la table brute
 
+# 3. Structure et contrôles de la table brute
 ```{r}
 # Structure : dimensions, noms et types des colonnes
 nrow(spotify_tracks_raw)
@@ -132,8 +134,8 @@ tracks_flags |>
 
 **Résultat** : une seule ligne (`id_ligne_raw` 65901, genre `k-pop`), avec une popularité à 0 et une durée à 0. Les 3 valeurs manquantes de la section 3 viennent de cette ligne.
 
-# 5. Règles d'exclusion et table de travail : tracks_clean
 
+# 5. Règles d'exclusion et table de travail : tracks_clean
 Règles appliquées :
 
 - exclusion des copies en trop (`flag_doublon_strict`) ;
@@ -173,8 +175,8 @@ etapes_nettoyage
 
 **Résultat** : 114 000 lignes dans la table brute, 113 550 après retrait des 450 copies, 113 549 après retrait de la ligne à durée nulle.
 
-# 6. Diagnostic des track_id répétés
 
+# 6. Diagnostic des track_id répétés
 Un même `track_id` peut apparaître sur plusieurs lignes (plusieurs genres). On cherche ce qui change d'une ligne à l'autre pour un même morceau.
 
 **Objectif** : comprendre pourquoi un même `track_id` apparaît sur plusieurs lignes de `tracks_clean`, afin de choisir le grain des analyses.
@@ -257,8 +259,8 @@ schema_zero |>
 - Le jeu de données n'explique pas comment la popularité a été calculée pour chaque ligne.
 - Pour une analyse au grain « un morceau par ligne », il faudra choisir une règle (popularité maximale ou moyenne) ; cette décision reste à prendre.
 
-# 7. Transformation de la durée en secondes
 
+# 7. Transformation de la durée en secondes
 La durée est stockée en millisecondes (`duration_ms`). Pour faciliter la lecture des graphiques, on ajoute une colonne `duree_s` (en secondes) à `tracks_clean`. La colonne d'origine `duration_ms` est conservée.
 
 ```{r}
@@ -275,10 +277,8 @@ summary(tracks_clean$duree_s)
 
 **Résultat** : la colonne `duree_s` est créée sans perte de ligne (113 549 lignes). La durée va de 8,6 secondes à 5 237 secondes (environ 87 minutes), avec une médiane de 213 secondes (environ 3 min 33 s) et une moyenne de 228 secondes (environ 3 min 48 s).
 
+
 # 8. Décision sur les track_id répétés : grain et popularité
-
-**Objectif** : décider comment traiter les morceaux rattachés à plusieurs genres, et disposer d'une popularité unique par morceau quand l'analyse l'exige, sans perdre la valeur d'origine.
-
 ## Décision sur le grain
 
 Les morceaux multi-genres sont conservés. Le grain dépend de la question posée :
@@ -293,7 +293,7 @@ Pour 720 morceaux, la popularité varie d'un genre à l'autre (section 6). La r�
 
 Raisons du choix :
 
-- le maximum écarte les zéros du schéma zéro/positif (105 morceaux), qui ressemblent à une valeur absente plutôt qu'à une vraie popularité nulle
+- le maximum écarte les zéros du schéma zéro/positif (105 morceaux), qui pourraient correspondre à une valeur absente plutôt qu'à une vraie popularité nulle.
 - il donne toujours une valeur réellement observée, ce que la moyenne ne garantit pas
 - l'écart est de 1 point pour 673 des 720 morceaux concernés : le choix a donc peu d'effet sur la grande majorité d'entre eux.
 
@@ -361,8 +361,8 @@ tracks_clean |>
 
 **Limite** : cette proportion est à garder en tête pour l'interprétation des analyses suivantes.
 
-# 9. Bilan de l'étape 1
 
+# 9. Bilan de l'étape 1
 `tracks_clean` (113 549 lignes, 89 740 morceaux, 114 genres) est la table de départ de l'étape 2. 451 lignes ont été exclues (copies identiques en trop, durée nulle). Les valeurs d'origine ne sont pas modifiées : `duree_s` et `popularity_max` sont des colonnes ajoutées.
 
 **Points importants à ce stade** :
@@ -373,9 +373,7 @@ tracks_clean |>
 
 
 # 10. Étape 2 : décrire le catalogue
-
 ## Grain : une ligne par morceau ?
-
 **Objectif** : vérifier que, pour un même `track_id`, toutes les colonnes autres que le genre et la popularité sont identiques. On pourra alors garder une ligne par morceau pour décrire le catalogue.
 
 ```{r}
@@ -388,6 +386,7 @@ tracks_clean |>
 **Résultat** : Le contrôle donne 89 740 combinaisons, soit exactement le nombre de morceaux distincts. Pour un même `track_id`, toutes les colonnes comparées sont donc identiques.
 
 **Interprétation** : pour décrire le catalogue, on peut garder une ligne par morceau sans perdre d'information sur le titre, les artistes ou les variables audio. Le genre et la popularité sont traités séparément (section 8).
+
 
 # 11. Construction d'une table analytique 1 ligne = 1 morceau
 ```{r}
@@ -458,9 +457,7 @@ stats_numeriques
 
 
 # 13. Distribution des variables numériques
-
 ##  Vue d'ensemble des 11 variables
-
 ```{r}
 tracks_analyse_numerique |>
   ggplot(aes(x = valeur)) +
@@ -533,8 +530,8 @@ tracks_par_morceau |>
 
 **Limite** : Les valeurs inhabituelles de `tempo` (0 bpm) et de `loudness` (au-dessus de 0 dB) restent à examiner avec les valeurs aberrantes.
 
-# 14. Valeurs aberrantes
 
+# 14. Valeurs aberrantes
 ## Construction des bornes
 
 ```{r}
@@ -695,6 +692,7 @@ tracks_par_morceau |>
 
 **Décision** : valeurs conservées, sans correction ni indicateur.
 
+
 # 15. Asymétrie et aplatissement
 ## Skewness et Kurtosis
 ```{r}
@@ -729,6 +727,7 @@ Repères : asymétrie proche de 0 = distribution symétrique, positive = queue �
 - L'asymétrie et l'aplatissement de `duree_s` dépendent de quelques morceaux très longs, conservés (section 14).
 - `tempo` contient encore les 157 valeurs à 0 de la section 14 ; leur effet est faible vu leur nombre.
 
+
 # 16. Boîtes à moustaches
 ```{r}
 tracks_analyse_numerique |>
@@ -755,8 +754,8 @@ tracks_analyse_numerique |>
 - Les valeurs isolées de `tempo` à 0 correspondent au groupe de 157 morceaux de la section 14.
 - Pour `speechiness` et `liveness`, les valeurs isolées sont probablement des morceaux parlés ou enregistrés en public, donc des cas réels.
 
-# 17. Vérification de la normalité
 
+# 17. Vérification de la normalité
 ## Shapiro-Wilk
 ### Préparation de l'échantillon
 ```{r}
@@ -831,6 +830,7 @@ echantillon_normalite |>
 
 
 **Conclusion** : la normalité est rejetée pour les 11 variables. On utilise donc des méthodes qui ne supposent pas la normalité : Spearman pour les corrélations et Kruskal-Wallis pour comparer la popularité selon le genre.
+
 
 # 18. Corrélation 
 ## Création de la table de travail
@@ -928,7 +928,6 @@ tracks_correlation |>
 
 
 # 19. Statistiques descriptives des variables catégorielles
-
 ## Contenu explicite
 
 
@@ -1122,7 +1121,7 @@ nrow(profil_radar) == length(genres_choisis)
 ```
 **Choix des genres** : quatre genres s'opposent chacun sur au moins une dimension. `death-metal` a l'énergie moyenne la plus élevée du catalogue (0,931) et presque aucune acoustique (0,007). `classical` fait l'inverse (énergie 0,195 ; acousticness 0,917). `kids` est le genre le plus dansant (0,779). `salsa` est le plus joyeux (valence 0,815).
 
-**Résultat** : `classical` se distingue aussi par une instrumentalness élevée (0,608), contre 0,013 à 0,276 pour les autres genres. `kids` cumule danceability (0,779), valence (0,681) et speechiness (0,153, la plus forte des quatre). `salsa` est à la fois joyeux, énergique (0,724) et moyennement acoustique (0,469). `death-metal` est le plus sombre (valence 0,248).
+**Résultat** : `classical` se distingue aussi par une instrumentalness élevée (0,608), contre 0,013 à 0,276 pour les autres genres. `kids` cumule danceability (0,779), valence (0,681) et speechiness (0,153, la plus forte des quatre). `salsa` est à la fois joyeux, énergique (0,724) et moyennement acoustique (0,469). `death-metal` est le plus sombre des quatre (valence 0,248).
 
 **Limite** : les genres sont choisis d'après les extrêmes de quelques variables ; ce n'est pas un échantillon représentatif des 114 genres.
 
@@ -1172,12 +1171,13 @@ profil_genres_radar |>
 
 **Résultat** : les quatre genres ont des profils très différents. `death-metal` (bleu) est premier en `energy`, dernier en `acousticness`, et haut en `speechiness` (0,87) et `instrumentalness` (0,81). `classical` (orange) se résume à deux pointes : `acousticness` (1) et `instrumentalness` (0,94), avec des valeurs faibles ailleurs. `kids` (vert) est premier en `danceability` et très haut en `valence` (0,93) et `speechiness` (0,97). `salsa` (violet) est premier en `valence`, avec une `danceability` élevée (0,81) et une `acousticness` moyenne à haute (0,74).
 
-**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` se rejoignent sur l'`instrumentalness`, ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Pour MeloWave, ces profils montrent que le genre est un bon indicateur du son d'un morceau, ce qui aide à positionner un morceau auprès de bonnes playlists ou d'un public cible.
+**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` sont tous deux dans le haut du classement des 114 genres (rangs 0,94 et 0,81), même si leurs moyennes diffèrent (0,61 contre 0,28), ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Ces profils suggèrent que le genre est lié au style sonore, ce que 4 genres contrastés ne suffisent pas à généraliser
 
 **Limite** : le graphique représente des moyennes par genre, sans tenir compte de la variabilité à l'intérieur d'un genre. Les valeurs sont des rangs parmi les 114 genres : elles montrent la position relative, pas l'écart réel (deux genres voisins en rang peuvent différer nettement en valeur). Quatre genres ont été choisis pour leurs contrastes et ne représentent pas les 114.
 
 
 # 22. Test du comité : la popularité diffère-t-elle selon le genre ?
+
 **Question** : la popularité d'un morceau dépend-elle de son genre ?
 
 **Test choisi** : Kruskal-Wallis. La normalité est rejetée (section 17) et la popularité compte 14,0 % de zéros, avec une forme multimodale ; un test fondé sur les rangs est donc plus adapté qu'une ANOVA.
@@ -1288,10 +1288,15 @@ Les zéros (15 843 lignes, 14,0 %) ne sont pas répartis au hasard : leur part v
 - Les morceaux multi-genres apparaissent dans plusieurs groupes (indépendance non respectée).
 - Le test ne dit pas quels genres diffèrent entre eux.
 
+
 # 23. Test du comité : la présence de contenu explicite diffère-t-elle selon le genre ?
+
 **Question** : la proportion de morceaux explicites dépend-elle du genre ?
+
 **Variables** : `explicit` (qualitative, 2 modalités) et `track_genre` (qualitative, 114 modalités). Table : `tracks_clean`.
+
 **Test choisi** : khi² d'indépendance, qui compare deux variables qualitatives. Taille d'effet : V de Cramér.
+
 **Hypothèses** : H0 : la proportion de morceaux explicites est la même dans tous les genres. H1 : elle diffère dans au moins un genre. Seuil : 0,05.
 
 ```{r}
@@ -1307,6 +1312,18 @@ sum(attendus < 5)
 ```
 
 ```{r}
+tableau_contingence <- tracks_clean |>
+  count(track_genre, explicit) |>
+  pivot_wider(names_from = explicit, values_from = n, values_fill = 0) |>
+  rename(non_explicite = `FALSE`, explicite = `TRUE`) |>
+  mutate(part_explicite_pct = round(100 * explicite / (explicite + non_explicite), 1)) |>
+  arrange(desc(part_explicite_pct))
+
+head(tableau_contingence, 10)
+```
+
+
+```{r}
 test_chi2 <- chisq.test(table_explicit_genre)
 test_chi2
 
@@ -1318,8 +1335,11 @@ v_cramer
 ```
 
 **Résultat** : khi² d'indépendance, X² = 18 362, 113 degrés de liberté, p-value < 2,2e-16. V de Cramér = 0,40.
+
 **Conditions** : tableau 114 × 2, 113 549 lignes ; effectif théorique minimal 77,4, aucune case sous 5 : le test est applicable.
+
 **Interprétation** : on rejette H0 : la proportion de morceaux explicites n'est pas la même dans tous les genres. Le V de Cramér de 0,40 indique un lien moyen à fort (repères avec deux colonnes : 0,3 moyen, 0,5 grand).
+
 **Limite** :
 - Les morceaux multi-genres apparaissent dans plusieurs lignes (16 299 morceaux sur 89 740) : l'indépendance des observations n'est pas totalement respectée.
 - Le test ne dit pas quels genres diffèrent.
@@ -1360,6 +1380,7 @@ part_explicit_genre |>
 
 **Limite** : le graphique ne montre que 15 genres sur 114, et `explicit` est un marquage de la plateforme, pas une mesure du contenu.
 
+# 24. Conclusions pour le comité
 
 **Synthèse des tests du comité**
 - La popularité diffère fortement selon le genre (Kruskal-Wallis, eta carré = 0,27 ; 0,41 sans les zéros).
