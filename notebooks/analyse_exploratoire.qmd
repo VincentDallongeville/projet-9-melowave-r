@@ -729,13 +729,16 @@ formes_distributions <- tracks_analyse_numerique |>
 formes_distributions
 ```
 Repères : asymétrie proche de 0 = distribution symétrique, positive = queue à droite, négative = queue à gauche. Aplatissement (excès) : 0 pour une loi normale, positif = queues lourdes, négatif = distribution plus aplatie.
+
 **Résultat** :
+
 - `duree_s` (asymétrie 11,1 ; aplatissement 332), `speechiness` (4,55 ; 26,6), `liveness` (2,06 ; 4,07) et `loudness` (−1,96 ; 5,47) sont fortement asymétriques, avec des queues lourdes.
 - `instrumentalness` (1,56) est asymétrique, mais son aplatissement est faible (0,68).
 - `acousticness` (0,66) et `energy` (−0,56) sont modérément asymétriques.
 - `danceability` (−0,40), `tempo` (0,18), `valence` (0,13) et `popularity_max` (0,07) sont proches de la symétrie.
 
 **Interprétation** :
+
 - Pour `duree_s`, `speechiness`, `liveness` et `loudness`, quelques valeurs extrêmes pèsent beaucoup, ce qui confirme les histogrammes.
 - `instrumentalness` correspond à deux groupes (une forte concentration à 0 et une petite bosse vers 0,8-0,95) plutôt qu'à une queue étirée.
 - `valence` (aplatissement −1,05) et `popularity_max` (aplatissement −0,77) sont plus aplaties qu'une cloche.
@@ -940,16 +943,19 @@ matrice_spearman |>
 test_energy_loudness <- cor.test(
   tracks_correlation$energy,
   tracks_correlation$loudness,
-  method = "spearman"
+  method = "spearman",
+  exact = FALSE
 )
 
 test_energy_loudness
 ```
 **Hypothèses** : H0 : il n'y a pas de lien entre `energy` et `loudness` (rho = 0). H1 : il y a un lien (rho ≠ 0). Seuil retenu : 0,05.
 
-**Résultat** : rho de Spearman = 0,75 ; p-value inférieure à 2,2e-16.
+**Résultat** : rho de Spearman = 0,7527 ; p-value inférieure à 2,2e-16.
 
 **Interprétation** : on rejette H0. Le lien est positif et fort : les morceaux les plus énergiques sont aussi les plus forts en volume. La p-value est quasi nulle, mais l'importance du lien se lit dans le rho (0,75).
+
+**Limite** : la p-value est calculée par approximation normale (`exact = FALSE`), car de nombreuses valeurs identiques (ex æquo) empêchent le calcul exact. Avec près de 90 000 morceaux, cette approximation est fiable.
 
 ```{r}
 set.seed(123)
@@ -1259,6 +1265,7 @@ eta2_kw
 **Interprétation** : on rejette H0 : la popularité n'est pas distribuée de la même façon dans tous les genres. La p-value est quasi nulle, mais avec plus de 113 000 lignes elle le serait pour un écart minime. C'est la taille d'effet qui compte : le genre explique environ 27 % de la variabilité des rangs de popularité, un effet important (repère : plus de 0,14 = grand effet).
 
 **Limite** :
+
 - Un morceau multi-genre apparaît dans plusieurs groupes (16 299 morceaux sur 89 740) : les groupes ne sont donc pas totalement indépendants, une condition du test.
 - Le test dit qu'au moins un genre diffère, pas lesquels : le graphique montre les extrêmes seulement.
 - La popularité contient 14,0 % de zéros, conservés, voir le contrôle de robustesse ci-dessous.
