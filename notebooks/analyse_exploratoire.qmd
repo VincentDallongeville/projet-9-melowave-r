@@ -44,7 +44,7 @@ glimpse(spotify_tracks_raw)
 | Colonne | Type | Signification | Traitement dans le notebook |
 |------------------|------------------|------------------|------------------|
 | `track_id` | texte | Identifiant du morceau, répété quand le morceau est rattaché à plusieurs genres | Utilisée pour identifier les morceaux distincts |
-| `artists` | texte | Artiste(s) du morceau, séparés par `;` en cas de featuring | Aucun traitement à ce stade (effectué en section 20)|
+| `artists` | texte | Artiste(s) du morceau, séparés par `;` en cas de featuring | Aucun traitement à ce stade (effectué en section 20) |
 | `album_name` | texte | Nom de l'album | Conservée dans `tracks_clean` |
 | `track_name` | texte | Titre du morceau | Conservée dans `tracks_clean` |
 | `track_genre` | texte | Genre rattaché à la ligne | Conservée, les morceaux multi-genres sont gardés |
@@ -273,7 +273,7 @@ La durée est stockée en millisecondes (`duration_ms`). Pour faciliter la lectu
 ```{r}
 tracks_clean <- tracks_clean |>
   mutate(duree_s = duration_ms / 1000, .after = duration_ms)
-  
+
 # Contrôles
 nrow(tracks_clean)
 all(abs(tracks_clean$duree_s * 1000 - tracks_clean$duration_ms) < 1e-6)
@@ -361,7 +361,7 @@ tracks_clean |>
   )
 ```
 
-**Résultat** : 15 843 lignes ont une popularité à zéro, soit 14,0 % de `tracks_clean`. Au niveau des morceaux, 9 347 sont à zéro dans tous leurs genres, soit 10,4% des 89 740 morceaux. Dans la table brute, on comptait 16 020 lignes à zéro : les 177 lignes de différence font partie des 451 lignes retirées.
+**Résultat** : 15 843 lignes ont une popularité à zéro, soit 14,0 % de `tracks_clean`. Au niveau des morceaux, 9 347 sont à zéro dans tous leurs genres, soit 10,4 % des 89 740 morceaux. Dans la table brute, on comptait 16 020 lignes à zéro : les 177 lignes de différence font partie des 451 lignes retirées.
 
 **Interprétation** : environ un morceau sur dix a une popularité nulle, ce qui est une proportion notable. Le jeu de données ne permet pas de dire si ces zéros correspondent à des morceaux sans écoutes récentes ou à une valeur absente. Ils sont conservés, mais ils pèsent sur les distributions et sur les comparaisons entre genres.
 
@@ -470,7 +470,7 @@ stats_numeriques
 
 # 13. Distribution des variables numériques
 
-##  Vue d'ensemble des 11 variables
+## Vue d'ensemble des 11 variables
 
 ```{r}
 tracks_analyse_numerique |>
@@ -738,7 +738,7 @@ Repères : asymétrie proche de 0 = distribution symétrique, positive = queue �
 **Interprétation** :
 - Pour `duree_s`, `speechiness`, `liveness` et `loudness`, quelques valeurs extrêmes pèsent beaucoup, ce qui confirme les histogrammes.
 - `instrumentalness` correspond à deux groupes (une forte concentration à 0 et une petite bosse vers 0,8-0,95) plutôt qu'à une queue étirée.
-- `valence` applatissement de (−1,05) et `popularity_max` applatissement de  (−0,77).
+- `valence` (aplatissement −1,05) et `popularity_max` (aplatissement −0,77) sont plus aplaties qu'une cloche.
 - Peu de variables ont une forme proche d'une cloche : la normalité sera probablement rejetée pour la plupart. Les méthodes qui ne supposent pas la normalité (Spearman, Kruskal-Wallis) seront à envisager.
 
 **Limite** :
@@ -840,7 +840,7 @@ echantillon_normalite |>
 - `tempo` suit presque la droite de référence entre 60 et 200 bpm. Les écarts se situent aux extrêmes (valeurs à 0 et vers 50 bpm).
 - `danceability` suit la droite au centre, avec de légers écarts aux deux extrémités.
 - `energy`, `valence` et `popularity_max` suivent la droite au centre, mais les points s'aplatissent aux bords (palier à 1 pour `energy` et `valence`, palier à 0 pour `popularity_max`).
-- `popularity_max` a un W élevé(0,974) malgré son pic à 0.
+- `popularity_max` a un W élevé (0,974) malgré son pic à 0.
 - `acousticness` forme un S, avec des paliers à 0 et à 1.
 - `loudness` s'écarte nettement de la droite côté gauche (valeurs très négatives).
 - `duree_s` suit la droite jusqu'à environ 500 s, puis les points s'envolent vers les morceaux très longs.
@@ -866,7 +866,8 @@ echantillon_normalite |>
 ## Création de la table de travail
 
 ```{r}
-# Grain : un morceau par ligne dans les deux tables. 
+# Grain : un morceau par ligne dans les deux tables.
+# Clé : track_id, unique dans les deux tables.
 tracks_correlation <- tracks_par_morceau |>
   left_join(tracks_audio_nul |> select(track_id, audio_nul),
             by = "track_id") |>
@@ -895,7 +896,7 @@ paires_spearman <- matrice_spearman |>
   filter(variable_1 < variable_2) |>
   arrange(desc(abs(rho)))
 
-paires_spearman
+head(paires_spearman, 10)
 ```
 
 ## Création d'une Heatmap représentative
@@ -1011,7 +1012,7 @@ tail(morceaux_par_genre, 5)
 
 **Interprétation** : le catalogue est quasi équilibré entre genres : chaque genre compte environ 1 000 morceaux.
 
-**Limites**:  ce quasi-équilibre (environ 1 000 par genre) reflète la construction du jeu de données, pas la réalité du marché.
+**Limite**:  ce quasi-équilibre (environ 1 000 par genre) reflète la construction du jeu de données, pas la réalité du marché.
 
 
 # 20. Classements : artistes et morceaux
@@ -1113,8 +1114,9 @@ top_artistes_populaires |>
 ```{r}
 top_morceaux_populaires <- tracks_par_morceau |>
   select(track_name, artists, popularity_max) |>
-  slice_max(popularity_max, n = 15)
 # les ex-aequo sont gardés dans le slice max
+    slice_max(popularity_max, n = 15)
+
   
 top_morceaux_populaires
 ```
