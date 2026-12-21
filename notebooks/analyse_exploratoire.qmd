@@ -12,6 +12,7 @@ editor: visual
 # 1. Objectif et contexte
 
 Audit du catalogue MeloWave (environ 114 000 morceaux, 114 genres). Objectif : mesurer les anomalies de la table brute, puis construire une table de travail selon des règles d'inclusion et d'exclusion explicites. La table brute n'est jamais modifiée.
+Le notebook analyse ensuite la distribution des variables, les corrélations, puis deux tests statistiques sur les genres (popularité et contenu explicite). 
 
 
 # 2. Packages et source brute
@@ -551,6 +552,10 @@ tracks_par_morceau |>
 
 # 14. Valeurs aberrantes
 
+**Objectif** : repérer les valeurs qui sortent de la plage habituelle de chaque variable numérique, et décider de leur traitement. Aucune ligne n'est supprimée.
+
+**Méthode** : règle de l'IQR (écart interquartile). Une valeur est signalée si elle est sous Q1 − 1,5 × IQR ou au-dessus de Q3 + 1,5 × IQR. Le calcul est fait sur `tracks_analyse_numerique` (un morceau par ligne, au format long : une ligne par morceau et par variable). Chaque ligne reçoit les bornes de sa variable par `left_join()` sur la colonne `variable` (clé unique dans `stats_bornes`, donc pas de doublons : les deux contrôles de `nrow()` le vérifient).
+
 ## Construction des bornes
 
 ```{r}
@@ -611,7 +616,7 @@ recap_aberrants
 
 **Interprétation** : pour `instrumentalness` et `speechiness`, les morceaux signalés forment un groupe réel et non des anomalies. La règle de l'IQR convient mal aux variables concentrées près de 0 ou à deux groupes.
 
-**Limite** : une valeur hors bornes n'est pas une erreur. Les lignes sont marquées, aucune n'est supprimée.
+**Limite** : une valeur hors bornes n'est pas forcément une erreur : c'est le cas de la plupart des cas signalés ici. L'exception est le tempo à 0 bpm, examiné ci-dessous. Les lignes sont marquées, aucune n'est supprimée.
 
 ## Examen des cas inhabituels
 
@@ -625,7 +630,8 @@ tracks_par_morceau |> count(tempo == 0)
 # Recherche d'un point commun entre ces morceaux
 tracks_par_morceau |>
   filter(tempo == 0) |>
-  select(track_name, artists, duree_s, instrumentalness, time_signature)
+  select(track_name, artists, duree_s, instrumentalness, time_signature) |>
+  head(10)
 ```
 
 ```{r}
@@ -711,6 +717,12 @@ tracks_par_morceau |>
 
 **Décision** : valeurs conservées, sans correction ni indicateur.
 
+### Durées extrêmes
+
+**Résultat** : 550 morceaux (0,6 %) durent plus de 10 minutes, jusqu'à 5 237 s (environ 87 minutes). `duree_s` compte 4 225 valeurs hors bornes (4,71 %).
+
+**Décision** : valeurs conservées, sans correction ni indicateur. Ces durées sont plausibles (longs enregistrements, mixes) et ne sont pas une erreur manifeste. Les analyses qui utilisent la durée s'appuient sur la médiane ou sur Spearman, peu sensibles aux valeurs extrêmes.
+
 
 # 15. Asymétrie et aplatissement
 
@@ -766,6 +778,7 @@ tracks_analyse_numerique |>
   theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
 ```
 **Résultat** :
+
 - Aucune valeur isolée pour `acousticness`, `energy` et `valence` : les boîtes sont larges et les moustaches couvrent presque toute l'étendue des valeurs.
 - `popularity_max` : quelques valeurs isolées vers 95-100 seulement, côté haut.
 - `danceability` : quelques valeurs isolées côté bas (proches de 0). `tempo` : quelques valeurs isolées vers 0 et 30-35 bpm, et vers 200-245 bpm.
@@ -773,13 +786,16 @@ tracks_analyse_numerique |>
 - `duree_s`, `speechiness`, `liveness` et `instrumentalness` : boîte étroite près de 0 (ou autour de 200 s pour la durée), avec une longue série de valeurs isolées à droite.
 
 **Interprétation** :
+
 - Les boîtes à moustaches confirment les asymétries mesurées : queue à droite pour la durée, `speechiness`, `liveness` et `instrumentalness`, queue à gauche pour `loudness`.
 - Pour `instrumentalness`, la médiane est collée à 0 : la majorité des morceaux a peu de contenu instrumental pur, et les valeurs isolées forment le groupe des morceaux instrumentaux, pas des anomalies.
 - Les valeurs isolées de `tempo` à 0 correspondent au groupe de 157 morceaux de la section 14.
 - Pour `speechiness` et `liveness`, les valeurs isolées sont probablement des morceaux parlés ou enregistrés en public, donc des cas réels.
 
 **Limites** :
-Les valeurs isolées ne sont pas des erreurs (la règle de l'IQR suppose une distribution symétrique), et les échelles libres de chaque panneau empêchent de comparer les variables entre elles.
+
+- Les valeurs isolées ne sont pas forcément des erreurs : elles reflètent surtout l'asymétrie des variables, car la règle de l'IQR suppose une distribution plutôt symétrique. L'exception est le tempo à 0 bpm (section 14).
+- Les échelles libres de chaque panneau empêchent de comparer les variables entre elles.
 
 # 17. Vérification de la normalité
 
@@ -813,15 +829,18 @@ resultats_shapiro <- echantillon_normalite |>
 resultats_shapiro
 ```
 **Résultat** :
+
 - La normalité est rejetée pour les 11 variables (p-values toutes inférieures à 1e-20).
 - Les variables les plus éloignées d'une loi normale sont `speechiness` (W = 0,50), `instrumentalness` (0,57), `duree_s` (0,63) et `liveness` (0,72).
 - `tempo` (0,987), `danceability` (0,983) et `popularity_max` (0,974) sont les plus proches d'une cloche.
 
 **Interprétation** :
+
 - L'ordre des variables suit celui de l'asymétrie (section 15) : les plus asymétriques ont les W les plus bas.
 - Le rejet de la normalité pour toutes les variables est attendu avec 5 000 valeurs : le test détecte de très petits écarts.
 
 **Limite** :
+
 - Le test est réalisé sur un échantillon aléatoire de 5 000 morceaux (graine 123), car `shapiro.test()` est limité à 5 000 valeurs.
 - Avec un échantillon de cette taille, la p-value seule n'est pas suffisante pour choisir un test : W et le graphique sont plus utiles.
 
@@ -840,6 +859,7 @@ echantillon_normalite |>
   )
 ```
 **Résultat** :
+
 - `tempo` suit presque la droite de référence entre 60 et 200 bpm. Les écarts se situent aux extrêmes (valeurs à 0 et vers 50 bpm).
 - `danceability` suit la droite au centre, avec de légers écarts aux deux extrémités.
 - `energy`, `valence` et `popularity_max` suivent la droite au centre, mais les points s'aplatissent aux bords (palier à 1 pour `energy` et `valence`, palier à 0 pour `popularity_max`).
@@ -850,12 +870,14 @@ echantillon_normalite |>
 - `liveness`, `speechiness` et `instrumentalness` s'éloignent fortement de la droite, avec une montée brutale pour les valeurs élevées.
 
 **Interprétation** :
+
 - Les variables qui suivent le mieux la droite sont `tempo` et `danceability`, ce qui correspond à leur W le plus élevé (0,987 et 0,983).
 - Pour les variables bornées entre 0 et 1, les paliers aux extrémités sont normaux : une loi normale n'a pas de bornes, ces variables ne peuvent donc pas en suivre une.
 - `speechiness`, `instrumentalness`, `duree_s` et `liveness` sont les plus éloignées, comme dans le test de Shapiro-Wilk et dans l'asymétrie (section 15).
 - Aucune variable ne peut être considérée comme normale. Pour la suite, on privilégie les méthodes qui ne supposent pas la normalité : Spearman pour les corrélations, Kruskal-Wallis pour comparer la popularité selon le genre.
 
 **Limite** :
+
 - Le test et le graphique portent sur un échantillon aléatoire de 5 000 morceaux, pas sur les 89 740.
 - Avec un grand nombre de lignes, les méthodes paramétriques résistent mieux aux écarts à la normalité qu'on ne le penserait. Ce choix reste prudent, et il est cohérent avec les consignes (Kruskal-Wallis si la normalité est rejetée).
 - Les paliers à 0 (popularité, valeurs à 0 de `tempo`) faussent la lecture du bas de la droite sur ces variables.
@@ -921,16 +943,19 @@ matrice_spearman |>
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 **Résultat** :
+
 - Trois liens forts ou assez forts : `energy` et `loudness` (0,75), `energy` et `acousticness` (−0,71), `loudness` et `acousticness` (−0,54).
 - Trois liens modérés : `danceability` et `valence` (0,47), `energy` et `speechiness` (0,35), `instrumentalness` et `valence` (−0,33).
-- Les autres paires ont une corrélation faible (|rho| < 0,3). `tempo` et `liveness` sont presque indépendants des autres variables.
+- Les autres paires ont une corrélation faible (|rho| < 0,3). `liveness` est presque indépendante des autres variables (|rho| < 0,23). `tempo` n'a que des liens faibles, avec `energy` (0,25) et `acousticness` (−0,23).
 
 **Interprétation** :
+
 - Un morceau énergique est en général fort en volume et peu acoustique.
 - Les morceaux dansants ont tendance à être plus joyeux (`valence`), alors que les morceaux instrumentaux sont plutôt moins joyeux.
 - `energy` et `loudness` mesurent en partie la même chose : ces deux variables apportent une information proche.
 
 **Limite** :
+
 - Une corrélation décrit un lien entre deux variables, pas une cause.
 - Spearman mesure un lien dans le même sens, pas forcément en ligne droite.
 - Avec près de 90 000 morceaux, presque tous les liens sont significatifs : seule la valeur de rho renseigne sur leur force.
@@ -976,7 +1001,7 @@ tracks_correlation |>
 
 **Limite** : la droite est tracée sur un échantillon de 5 000 morceaux et sert à visualiser la tendance, pas à calculer le rho. Quelques morceaux isolés ont un volume très faible malgré une énergie élevée (en bas à droite) ; ils sont conservés.
 
-**Conclusion pour le comité** : oui, les caractéristiques audio sont liées entre elles. Le lien le plus fort est celui entre `energy` et `loudness` (rho = 0,75) : un morceau énergique est aussi un morceau fort en volume. `energy` est aussi liée négativement à `acousticness` (−0,71) : les morceaux énergiques sont rarement acoustiques. Les autres liens sont plus faibles, et `tempo` et `liveness` sont presque indépendants des autres variables.
+**Conclusion pour le comité** : oui, les caractéristiques audio sont liées entre elles. Le lien le plus fort est celui entre `energy` et `loudness` (rho = 0,75) : un morceau énergique est aussi un morceau fort en volume. `energy` est aussi liée négativement à `acousticness` (−0,71) : les morceaux énergiques sont rarement acoustiques.Les autres liens sont plus faibles : `liveness` est presque indépendante des autres variables et `tempo` n'a que des liens faibles.
 
 
 # 19. Statistiques descriptives des variables catégorielles
@@ -1018,7 +1043,7 @@ tail(morceaux_par_genre, 5)
 
 **Interprétation** : le catalogue est quasi équilibré entre genres : chaque genre compte environ 1 000 morceaux.
 
-**Limite**:  ce quasi-équilibre (environ 1 000 par genre) reflète la construction du jeu de données, pas la réalité du marché.
+**Limite** :  ce quasi-équilibre (environ 1 000 par genre) reflète la construction du jeu de données, pas la réalité du marché.
 
 
 # 20. Classements : artistes et morceaux
@@ -1120,10 +1145,9 @@ top_artistes_populaires |>
 ```{r}
 top_morceaux_populaires <- tracks_par_morceau |>
   select(track_name, artists, popularity_max) |>
-# les ex-aequo sont gardés dans le slice max
-    slice_max(popularity_max, n = 15)
+  # slice_max garde les ex æquo (with_ties = TRUE par défaut)
+  slice_max(popularity_max, n = 15)
 
-  
 top_morceaux_populaires
 ```
 **Résultat** : « Unholy (feat. Kim Petras) » (Sam Smith ; Kim Petras) est le morceau le plus populaire du catalogue, avec 100. Il est suivi de « Quevedo: Bzrp Music Sessions, Vol. 52 » (99) puis de « I'm Good (Blue) » et « La Bachata » (98). Le classement compte 18 morceaux : cinq sont à égalité à 93 et sont tous affichés. Bad Bunny apparaît 6 fois sur 18.
@@ -1235,7 +1259,7 @@ profil_genres_radar |>
 
 **Résultat** : les quatre genres ont des profils très différents. `death-metal` (bleu) est premier en `energy`, dernier en `acousticness`, et haut en `speechiness` (0,87) et `instrumentalness` (0,81). `classical` (orange) se résume à deux pointes : `acousticness` (1) et `instrumentalness` (0,94), avec des valeurs faibles ailleurs. `kids` (vert) est premier en `danceability` et très haut en `valence` (0,93) et `speechiness` (0,97). `salsa` (violet) est premier en `valence`, avec une `danceability` élevée (0,81) et une `acousticness` moyenne à haute (0,74).
 
-**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` sont tous deux dans le haut du classement des 114 genres (rangs 0,94 et 0,81), même si leurs moyennes diffèrent (0,61 contre 0,28), ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Ces profils suggèrent que le genre est lié au style sonore, ce que 4 genres contrastés ne suffisent pas à généraliser
+**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` sont tous deux haut en `instrumantalness` parmi les 114 genres (rangs 0,94 et 0,81), même si leurs moyennes diffèrent (0,61 contre 0,28), ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Ces profils suggèrent que le genre est lié au style sonore, ce que 4 genres contrastés ne suffisent pas à généraliser.
 
 **Limite** : le graphique représente des moyennes par genre, sans tenir compte de la variabilité à l'intérieur d'un genre. Les valeurs sont des rangs parmi les 114 genres : elles montrent la position relative, pas l'écart réel (deux genres voisins en rang peuvent différer nettement en valeur). Quatre genres ont été choisis pour leurs contrastes et ne représentent pas les 114.
 
@@ -1350,6 +1374,7 @@ Les zéros (15 843 lignes, 14,0 %) ne sont pas répartis au hasard : leur part v
 **Interprétation** : l'effet du genre résiste à l'exclusion des zéros, et il est plus fort sans eux. Les zéros ne créent donc pas la différence entre genres : ils l'atténuent plutôt, en mélangeant dans un même genre des morceaux à 0 et des morceaux populaires (hypothèse). Le genre est donc fortement lié à la popularité (grand effet dans les deux versions) et à la part de morceaux à popularité nulle.
 
 **Limite** :
+
 - L'origine des zéros reste inconnue (morceaux réellement jamais écoutés, ou valeur non renseignée) ; ils ont été conservés dans l'analyse principale.
 - Les morceaux multi-genres apparaissent dans plusieurs groupes (indépendance non respectée).
 - Le test ne dit pas quels genres diffèrent entre eux.
@@ -1407,6 +1432,7 @@ v_cramer
 **Interprétation** : on rejette H0 : la proportion de morceaux explicites n'est pas la même dans tous les genres. Le V de Cramér de 0,40 indique un lien moyen à fort (repères avec deux colonnes : 0,3 moyen, 0,5 grand).
 
 **Limite** :
+
 - Les morceaux multi-genres apparaissent dans plusieurs lignes (16 299 morceaux sur 89 740) : l'indépendance des observations n'est pas totalement respectée.
 - Le test ne dit pas quels genres diffèrent.
 - Une association n'est pas une cause.
@@ -1446,9 +1472,34 @@ part_explicit_genre |>
 
 **Limite** : le graphique ne montre que 15 genres sur 114, et `explicit` est un marquage de la plateforme, pas une mesure du contenu.
 
-# 24. Conclusions pour le comité
+# 24. Conclusions métier
 
-**Synthèse des tests du comité**
-- La popularité diffère fortement selon le genre (Kruskal-Wallis, eta carré = 0,27 ; 0,41 sans les zéros).
-- La part de morceaux explicites diffère fortement selon le genre (khi², V de Cramér = 0,40).
-- Dans les deux cas, le genre est un facteur d'analyse important, avec des écarts concentrés dans certains genres.
+## Qualité du catalogue
+
+- Le catalogue est globalement propre : 451 lignes sur 114 000 (0,4 %) ont été exclues (450 copies identiques, 1 durée nulle). Il reste 113 549 lignes, soit 89 740 morceaux répartis dans 114 genres.
+- 16 299 morceaux (environ 18 %) sont rattachés à plusieurs genres. Selon la question, il faut compter par morceau ou par couple morceau-genre.
+- 157 morceaux (0,17 %) ont des mesures audio nulles, probablement une analyse échouée ; ils sont marqués, pas supprimés.
+- La popularité est le point faible : 10,4 % des morceaux sont à zéro, sans explication dans la source, et 720 morceaux ont une popularité différente d'un genre à l'autre.
+
+## Ce que disent les données
+
+- **Le genre explique beaucoup la popularité** : effet important (eta² = 0,27 ; 0,41 sans les zéros). Les 10 genres les plus populaires ont une médiane de 52 à 66, les 10 moins populaires de 0 à 2.
+- **Le son se résume à quelques axes** : l'énergie va avec le volume (rho = 0,75) et s'oppose à l'acoustique (−0,71). Danceabilité et valence vont ensemble (0,47). `liveness` est presque indépendante des autres variables ; `tempo` n'a que des liens faibles.
+- **Contenu explicite selon le genre** : 8,58 % des morceaux sont signalés explicites (7 704 sur 89 740). Cette part dépend fortement du genre (khi² = 18 362, V de Cramér = 0,40, lien moyen à fort). Elle va de 0 % (`honky-tonk`, `sleep`, `study`...) à 65,6 % (`comedy`), puis `emo` (46,5 %), `sad` (45,0 %) et `hip-hop` (31,7 %). Le genre médian est à 4,6 % : le lien vient d'un petit nombre de genres très explicites.
+- **Artistes et morceaux** : le catalogue compte 29 858 artistes. Les plus présents sont George Jones (332 morceaux), Pritam (323) et Mozart (305). Les plus populaires en moyenne (au moins 10 morceaux) sont Frank Ocean (74,1), Radiohead (73,5) et The Neighbourhood (73,5). Les deux classements ne se recoupent presque pas : un artiste très présent ou très populaire en moyenne n'a pas forcément des morceaux dans le top. Bad Bunny occupe 6 places sur 18 dans le classement des morceaux, dominé par « Unholy » (100).
+- **Profils des genres** : le catalogue couvre des univers sonores opposés. `death-metal` est le plus énergique (0,931) et presque pas acoustique (0,007), `classical` fait l'inverse (0,195 ; 0,917), `kids` est le plus dansant (0,779) et `salsa` le plus joyeux (0,815). Ces profils viennent de quatre genres choisis pour leurs contrastes : ils ne se généralisent pas aux 114 genres.
+
+## Limites
+
+- La popularité est un instantané calculé sur des écoutes récentes : elle ne mesure pas la valeur durable d'un morceau.
+- Les tests montrent des liens statistiques, pas des causes. Le genre n'est pas la cause de la popularité.
+- Le catalogue compte environ 1 000 morceaux par genre : cet équilibre vient de la construction du jeu de données, pas du marché réel.
+- Les morceaux multi-genres ne sont pas indépendants entre groupes, ce qui limite la portée des tests par genre.
+
+# 25. Recommandations
+
+1. **Clarifier les zéros de popularité** auprès de la source (10,4 % des morceaux). Tant que leur origine est inconnue, les comparaisons de popularité doivent être lues avec le contrôle sans zéros.
+2. **Traiter les 157 morceaux à audio nul** : demander une nouvelle analyse audio à la source, ou les écarter des analyses qui utilisent le tempo ou la danceabilité.
+3. **Choisir le grain avant chaque analyse** : par morceau pour décrire le catalogue, par couple morceau-genre pour comparer les genres.
+4. **Utiliser des méthodes sans hypothèse de normalité** (médianes, Spearman, Kruskal-Wallis), car presque aucune variable n'est proche d'une cloche.
+5. **Pour la suite** : comparer les genres deux à deux (tests post-hoc), puis relier les caractéristiques audio à la popularité.
