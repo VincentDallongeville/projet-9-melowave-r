@@ -1001,7 +1001,7 @@ tracks_correlation |>
 
 **Limite** : la droite est tracée sur un échantillon de 5 000 morceaux et sert à visualiser la tendance, pas à calculer le rho. Quelques morceaux isolés ont un volume très faible malgré une énergie élevée (en bas à droite) ; ils sont conservés.
 
-**Conclusion pour le comité** : oui, les caractéristiques audio sont liées entre elles. Le lien le plus fort est celui entre `energy` et `loudness` (rho = 0,75) : un morceau énergique est aussi un morceau fort en volume. `energy` est aussi liée négativement à `acousticness` (−0,71) : les morceaux énergiques sont rarement acoustiques.Les autres liens sont plus faibles : `liveness` est presque indépendante des autres variables et `tempo` n'a que des liens faibles.
+**Conclusion pour le comité** : oui, les caractéristiques audio sont liées entre elles. Le lien le plus fort est celui entre `energy` et `loudness` (rho = 0,75) : un morceau énergique est aussi un morceau fort en volume. `energy` est aussi liée négativement à `acousticness` (−0,71) : les morceaux énergiques sont rarement acoustiques. Les autres liens sont plus faibles : `liveness` est presque indépendante des autres variables et `tempo` n'a que des liens faibles.
 
 
 # 19. Statistiques descriptives des variables catégorielles
@@ -1259,7 +1259,7 @@ profil_genres_radar |>
 
 **Résultat** : les quatre genres ont des profils très différents. `death-metal` (bleu) est premier en `energy`, dernier en `acousticness`, et haut en `speechiness` (0,87) et `instrumentalness` (0,81). `classical` (orange) se résume à deux pointes : `acousticness` (1) et `instrumentalness` (0,94), avec des valeurs faibles ailleurs. `kids` (vert) est premier en `danceability` et très haut en `valence` (0,93) et `speechiness` (0,97). `salsa` (violet) est premier en `valence`, avec une `danceability` élevée (0,81) et une `acousticness` moyenne à haute (0,74).
 
-**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` sont tous deux haut en `instrumantalness` parmi les 114 genres (rangs 0,94 et 0,81), même si leurs moyennes diffèrent (0,61 contre 0,28), ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Ces profils suggèrent que le genre est lié au style sonore, ce que 4 genres contrastés ne suffisent pas à généraliser.
+**Interprétation** : le catalogue couvre des univers sonores opposés : un genre intense et peu acoustique, un genre calme et acoustique, et deux genres dansants et joyeux qui se distinguent surtout par l'acoustique (`salsa`) et la parole (`kids`). `classical` et `death-metal` sont tous deux hauts en `instrumentalness` parmi les 114 genres (rangs 0,94 et 0,81), même si leurs moyennes diffèrent (0,61 contre 0,28), ce qui montre qu'un même axe peut rapprocher des genres opposés par ailleurs. Ces profils suggèrent que le genre est lié au style sonore, ce que 4 genres contrastés ne suffisent pas à généraliser.
 
 **Limite** : le graphique représente des moyennes par genre, sans tenir compte de la variabilité à l'intérieur d'un genre. Les valeurs sont des rangs parmi les 114 genres : elles montrent la position relative, pas l'écart réel (deux genres voisins en rang peuvent différer nettement en valeur). Quatre genres ont été choisis pour leurs contrastes et ne représentent pas les 114.
 
