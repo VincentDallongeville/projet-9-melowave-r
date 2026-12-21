@@ -1,0 +1,121 @@
+---
+title: "Projet 9 – MeloWave : prévoir la présence d'un genre dans le Top 200"
+format:
+  html:
+    toc: true
+    lang: fr
+    embed-resources: true
+editor: visual
+---
+
+# 1. Objectif et contexte métier
+
+## Paramètres de l'analyse
+
+```{r}
+genre_cible  <- "pop"      # à modifier pour changer de genre
+marche_cible <- "Global"   # à modifier pour changer de marché
+jours_test   <- 90
+mois_test    <- 6
+horizon_mois <- 6
+```
+
+# 2. Packages et sources brutes
+
+```{r}
+#| warning: false
+library(tidyverse)
+library(here)
+library(data.table)
+library(prophet)
+```
+
+
+```{r}
+# Lecture de la source brute : jamais modifiée, seules les colonnes utiles sont chargées
+chart_raw <- fread(
+  here("data_raw", "chart_tracks_genre_2017_2020.csv"),
+  select = c("country", "date", "position", "uri", "genre")
+)
+```
+
+
+# 3. Structure et contrôles
+
+```{r}
+# Dimensions de la source brute
+nrow(chart_raw)
+ncol(chart_raw)
+```
+
+**Résultat** : 9 807 001 lignes et 5 colonnes (`country`, `date`, `position`, `uri`, `genre`). Seules les colonnes utiles ont été chargées ; les colonnes `track`, `title` et `artist` du fichier d'origine ne sont pas lues.
+
+```{r}
+# Structure : noms et types des colonnes
+glimpse(chart_raw)
+```
+
+**Résultat** : 4 colonnes de texte et 1 colonne numérique (`position`). La colonne `date` est du texte au format jour/mois/année (`"05/11/2020"`) : elle sera convertie en date à l'étape 4.
+
+```{r}
+# Valeurs manquantes par colonne
+chart_raw |>
+  summarise(across(everything(), ~ sum(is.na(.x)))) |>
+  pivot_longer(everything(), names_to = "colonne", values_to = "n_na")
+```
+
+**Résultat** : une seule valeur manquante (`NA`), dans `position`.
+
+**Limite** : `is.na()` ne détecte pas les cellules vides de type texte (`""`). Elles sont comptées séparément ci-dessous.
+
+```{r}
+# Ligne avec position manquante
+chart_raw |>
+  filter(is.na(position))
+```
+
+**Résultat** : cette ligne est entièrement vide (`country`, `date`, `uri` et `genre` sont vides, `position` est `NA`). Elle ne contient aucune information exploitable.
+
+```{r}
+# Valeurs vides ("") par colonne de texte
+chart_raw |>
+  summarise(across(where(is.character), ~ sum(.x == ""))) |>
+  pivot_longer(everything(), names_to = "colonne", values_to = "n_vides")
+```
+
+**Résultat** : 1 cellule vide dans `country`, `date` et `uri` (la ligne vide ci-dessus) et 224 376 dans `genre`, soit environ 2,29 % des lignes.
+
+**Interprétation** : les lignes sans genre sont de vrais passages dans le Top 200, dont le genre n'est pas renseigné. Elles ne peuvent pas entrer dans la série d'un genre, mais elles servent à la série totale du marché (diagnostic des jours à zéro à l'étape 4). Elles sont donc signalées par un indicateur, pas supprimées (section 4).
+
+## 3.1 Signalement des anomalies : chart_flags
+
+Une ligne de `chart_flags` correspond à une ligne de `chart_raw`. Les colonnes `flag_` décrivent des faits (TRUE = anomalie constatée) et ne suppriment rien.
+
+```{r}
+chart_flags <- chart_raw |>
+  mutate(
+    id_ligne_raw    = row_number(),
+    # ligne entièrement vide (aucune information)
+    flag_ligne_vide = country == "" & date == "" & uri == "" & is.na(position),
+    # genre non renseigné
+    flag_genre_vide = genre == ""
+  )
+
+# Contrôle : aucune ligne perdue
+nrow(chart_flags) == nrow(chart_raw)
+```
+
+```{r}
+# Récapitulatif : nombre de lignes signalées par anomalie
+chart_flags |>
+  summarise(across(starts_with("flag_"), sum)) |>
+  pivot_longer(everything(), names_to = "signalement", values_to = "n_lignes") |>
+  mutate(part_pct = round(100 * n_lignes / nrow(chart_flags), 3))
+```
+**Résultat** : aucune ligne perdue (9 807 001). 1 ligne entièrement vide et 224 376 lignes sans genre (2,29 %).
+
+**Interprétation** : la ligne vide est inutilisable. Les lignes sans genre sont de vrais passages au Top 200 : elles sont exclues de la série d'un genre, mais gardées dans la série totale du marché (section 4.3).
+
+**Limite** : l'origine des genres vides n'est pas documentée.
+
+
