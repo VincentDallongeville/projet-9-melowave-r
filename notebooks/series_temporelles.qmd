@@ -366,3 +366,105 @@ ggplot(serie_quotidienne, aes(x = date_jour)) +
 **Interprétation** : la série n'est pas stable : elle a une tendance qui change de sens plusieurs fois (hausse, baisse, hausse, baisse), en plus de variations de court terme. La part de la pop dans le Top 200 ne suit donc pas une simple droite, ce qui aura son importance pour la prévision.
 
 **Limite** : le graphique décrit les passages, pas un nombre de morceaux distincts ni les écoutes. Les 5 jours sans donnée sont repérés par des pointillés, mais restent peu visibles à cette échelle. Les genres vides, plus nombreux mi-2018, peuvent diminuer le niveau de la série à cette période.
+
+## 4.7 Saisonnalité hebdomadaire
+
+**Objectif** : vérifier si la présence de la pop dans le Top 200 varie selon le jour de la semaine, en comparant chaque jour à la moyenne mobile centrée sur 28 jours (qui retire la tendance).
+
+
+```{r}
+# Étape 1 : copie de la série quotidienne (table de travail)
+serie_hebdo <- serie_quotidienne |>
+  mutate(moy_centree_28 = frollmean(n_passages, n = 28, align = "center", na.rm = TRUE),
+         ecart = n_passages - moy_centree_28,
+         jour_semaine = lubridate::wday(date_jour, label = TRUE, abbr = FALSE, week_start = 1))
+
+# Contrôles
+nrow(serie_hebdo)
+sum(is.na(serie_hebdo$ecart))
+```
+
+```{r}
+# Étape 2 : écart moyen par jour de la semaine
+serie_hebdo |>
+  filter(!is.na(ecart)) |>
+  group_by(jour_semaine) |>
+  summarise(
+    n_jours      = n(),
+    ecart_moyen  = round(mean(ecart), 2),
+    ecart_median = round(median(ecart), 2)
+  )
+```
+
+```{r}
+# Étape 3 : boîtes à moustaches
+serie_hebdo |>
+  filter(!is.na(ecart)) |>
+  ggplot(aes(x = jour_semaine, y = ecart)) +
+  geom_hline(yintercept = 0, linetype = "dotted", colour = "grey50") +
+  geom_boxplot(fill = couleur_main, alpha = 0.5) +
+  labs(
+    title = "Écart à la moyenne mobile (28 jours) selon le jour de la semaine",
+    x = NULL,
+    y = "Écart en nombre de passages"
+  ) +
+  theme_minimal()
+```
+
+**Résultat** : la pop est environ 1 passage au-dessus de sa moyenne mobile du lundi au jeudi, et en dessous le vendredi (−1,8) et le samedi (−2,2). Le dimanche est proche de la moyenne (−0,5).
+
+**Interprétation** : la pop est un peu moins présente en fin de semaine. L'écart maximal est d'environ 3,5 passages sur un niveau de 60 à 110, donc le motif est modéré.
+
+**Limite** : les boîtes se chevauchent, car l'écart entre jours est du même ordre que le bruit quotidien. Le modèle Prophet (étape 5) servira de second avis.
+
+## 4.8 Saisonnalité annuelle
+
+**Objectif** : repérer des périodes de l'année plus ou moins favorables à la pop, en comparant chaque jour à la moyenne centrée sur 365 jours (qui retire la tendance et garde le motif annuel).
+
+```{r}
+# Étape 1 : table de travail pour l'annuel (moyenne centrée sur 365 jours)
+serie_annuelle <- serie_quotidienne |>
+  mutate(moy_centree_365 = frollmean(n_passages, n = 365, align = "center", na.rm = TRUE),
+         ecart_annuel    = n_passages - moy_centree_365,
+         mois            = lubridate::month(date_jour, label = TRUE, abbr = FALSE))
+
+nrow(serie_annuelle)
+sum(is.na(serie_annuelle$ecart_annuel))
+```
+
+```{r}
+# Étape 2 : écart moyen par mois
+serie_annuelle |>
+  filter(!is.na(ecart_annuel)) |>
+  group_by(mois) |>
+  summarise(
+    n_jours      = n(),
+    ecart_moyen  = round(mean(ecart_annuel), 2),
+    ecart_median = round(median(ecart_annuel), 2)
+  )
+```
+
+```{r}
+# Étape 3 : comparaison année par année
+serie_annuelle |>
+  filter(!is.na(ecart_annuel)) |>
+  mutate(annee = lubridate::year(date_jour)) |>
+  group_by(annee, mois) |>
+  summarise(ecart_moyen = mean(ecart_annuel), .groups = "drop") |>
+  ggplot(aes(x = mois, y = ecart_moyen, colour = factor(annee), group = annee)) +
+  geom_hline(yintercept = 0, linetype = "dotted", colour = "grey50") +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Écart à la moyenne sur 365 jours, par mois et par année",
+    x = NULL,
+    y = "Écart moyen (passages)",
+    colour = "Année"
+  ) +
+  theme_minimal()
+```
+**Résultat** : l'écart à la moyenne sur 365 jours est le plus bas en septembre-octobre (environ −4,6) et le plus haut en décembre (+5,8) et février (+4). D'une année à l'autre, les niveaux varient, mais le sens des variations se répète : hausse de mars à avril et d'octobre à décembre, baisse de février à mars et d'août à septembre.
+
+**Interprétation** : une saisonnalité annuelle se dessine (creux à l'automne, hausse en fin d'année).
+
+**Limite** : seuls 2018 et 2019 sont complets, les autres années ne couvrent que 5 à 6 mois. Chaque mois n'est vu que 2 à 3 fois. Le motif est donc indicatif.
