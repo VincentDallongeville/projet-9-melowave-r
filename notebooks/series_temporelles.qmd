@@ -263,9 +263,44 @@ nrow(genre_vide_par_jour)
 genre_vide_par_jour |> slice_head(n = 15)
 ```
 
-**Résultat** : le seul jour présent sans passage `pop` sur `Global` est le 2018-06-09 : ce jour-là, les 200 lignes du Top 200 Global ont un genre vide. Plus largement, les lignes sans genre concernent chaque jour du fichier, avec un maximum de 654 lignes en un jour (sur 7 000 possibles, tous marchés confondus). Treize des quinze jours les plus touchés sont en 2018, dont neuf en juillet. Le 9 juin 2018 n'en fait pas partie.
+```{r}
+# Série totale du marché cible (tous genres confondus) : lignes par jour
+serie_totale_jour <- chart_flags |>
+  filter(country == marche_cible) |>
+  select(id_ligne_raw) |>
+  inner_join(
+    chart_dates |> select(id_ligne_raw, date_jour),
+    by = "id_ligne_raw"
+  ) |>
+  count(date_jour, name = "n_lignes_marche")
 
-**Interprétation** : l'absence de `pop` le 9 juin 2018 vient d'un genre non renseigné, pas d'une absence réelle du genre : ce jour sera traité comme une donnée manquante, et non comme un zéro. Les genres vides sont répartis sur toute la période, avec un pic mi-2018 ; ils ne sont pas concentrés sur quelques jours entiers.
+# Contrôles
+nrow(serie_totale_jour)
+range(serie_totale_jour$n_lignes_marche)
+sum(serie_totale_jour$n_lignes_marche)
+```
+
+```{r}
+# Diagnostic : pour chaque jour de la grille, classement présent ? genre présent ?
+diagnostic_jours <- grille_jours |>
+  left_join(serie_totale_jour, by = "date_jour") |>
+  left_join(serie_genre_jour, by = "date_jour") |>
+  mutate(
+    diagnostic = case_when(
+      is.na(n_lignes_marche) ~ "classement absent (trou de collecte)",
+      is.na(n_passages)      ~ "classement présent, aucun passage du genre",
+      TRUE                   ~ "classement présent, passages du genre"
+    )
+  )
+
+# Contrôles
+nrow(diagnostic_jours)
+diagnostic_jours |> count(diagnostic)
+```
+
+**Résultat** : sur les 1 405 jours de la grille, 4 n'ont aucune ligne dans le fichier, 1 a un classement `Global` complet sans aucun passage `pop` (le 2018-06-09) et 1 400 contiennent des passages `pop`. Chaque jour présent compte exactement 200 lignes `Global`. Le 9 juin 2018, ces 200 lignes ont toutes un genre vide. Plus largement, les lignes sans genre concernent chaque jour du fichier, avec un maximum de 654 lignes en un jour (sur 7 000 possibles, tous marchés confondus). Treize des quinze jours les plus touchés sont en 2018, dont neuf en juillet ; le 9 juin 2018 n'en fait pas partie.
+
+**Interprétation** : il n'y a aucun vrai zéro : aucun jour n'a un classement complet, des genres renseignés et pourtant zéro passage `pop`. Les 4 jours absents sont des trous de collecte (le classement entier manque). Le 9 juin 2018 vient d'un genre non renseigné, pas d'une absence réelle de la pop. Ces 5 jours sont donc des données manquantes, pas des zéros. Les genres vides sont répartis sur toute la période, avec un pic mi-2018.
 
 **Limite** : la cause des genres vides est inconnue. Sur les jours très touchés, le nombre de passages `pop` est probablement sous-estimé, car une partie des lignes sans genre pourrait appartenir à ce genre.
 
@@ -292,10 +327,9 @@ sum(serie_quotidienne$n_passages, na.rm = TRUE)
 
 **Résultat** : la série quotidienne compte 1 405 jours. Cinq jours n'ont pas de valeur (`NA`) : les 4 jours absents du fichier et le 2018-06-09. La somme des passages reste de 114 440, comme avant la jointure.
 
-**Interprétation** : aucun jour n'a un vrai zéro : tous les autres jours ont au moins 51 passages `pop`. Les 5 jours sans donnée sont donc des données manquantes, signalées par `flag_jour_sans_donnee`, et non des jours sans `pop`. Ils ne sont ni supprimés ni remplis par un zéro.
+**Interprétation** : les 5 jours sans donnée ont `NA` et sont repérés par `flag_jour_sans_donnee` : ils ne sont ni supprimés ni remplacés par un zéro.
 
 **Limite** : les calculs qui ne tolèrent pas les `NA` (comme la moyenne mobile) devront les gérer explicitement.
-
 
 ## 4.6 Graphique de la série quotidienne
 
