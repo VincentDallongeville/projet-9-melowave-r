@@ -268,3 +268,67 @@ genre_vide_par_jour |> slice_head(n = 15)
 **Interprétation** : l'absence de `pop` le 9 juin 2018 vient d'un genre non renseigné, pas d'une absence réelle du genre : ce jour sera traité comme une donnée manquante, et non comme un zéro. Les genres vides sont répartis sur toute la période, avec un pic mi-2018 ; ils ne sont pas concentrés sur quelques jours entiers.
 
 **Limite** : la cause des genres vides est inconnue. Sur les jours très touchés, le nombre de passages `pop` est probablement sous-estimé, car une partie des lignes sans genre pourrait appartenir à ce genre.
+
+## 4.5 Série quotidienne complète
+
+```{r}
+# Grille complète + passages du genre ; NA sur les jours sans donnée
+serie_quotidienne <- grille_jours |>
+  left_join(serie_genre_jour, by = "date_jour") |>
+  mutate(
+    # jour absent du fichier (aucune ligne, tous marchés)
+    flag_jour_absent    = date_jour %in% jours_manquants$date_jour,
+    # jour présent mais sans genre renseigné sur le marché cible
+    flag_jour_genre_vide = date_jour %in% jour_sans_genre$date_jour,
+    flag_jour_sans_donnee = flag_jour_absent | flag_jour_genre_vide
+  )
+
+# Contrôles
+nrow(serie_quotidienne)
+sum(is.na(serie_quotidienne$n_passages))
+sum(serie_quotidienne$flag_jour_sans_donnee)
+sum(serie_quotidienne$n_passages, na.rm = TRUE)
+```
+
+**Résultat** : la série quotidienne compte 1 405 jours. Cinq jours n'ont pas de valeur (`NA`) : les 4 jours absents du fichier et le 2018-06-09. La somme des passages reste de 114 440, comme avant la jointure.
+
+**Interprétation** : aucun jour n'a un vrai zéro : tous les autres jours ont au moins 51 passages `pop`. Les 5 jours sans donnée sont donc des données manquantes, signalées par `flag_jour_sans_donnee`, et non des jours sans `pop`. Ils ne sont ni supprimés ni remplis par un zéro.
+
+**Limite** : les calculs qui ne tolèrent pas les `NA` (comme la moyenne mobile) devront les gérer explicitement.
+
+
+## 4.6 Graphique de la série quotidienne
+
+```{r}
+# Couleur principale des graphiques
+couleur_main <- "#D4891A"
+
+# Moyenne mobile sur 30 jours (fenêtre = les 30 derniers jours, NA ignorés)
+serie_quotidienne <- serie_quotidienne |>
+  mutate(
+    moy_mobile_30 = frollmean(n_passages, n = 30, align = "right", na.rm = TRUE)
+  )
+
+ggplot(serie_quotidienne, aes(x = date_jour)) +
+  # jours sans donnée : repères verticaux pointillés
+  geom_vline(
+    data = filter(serie_quotidienne, flag_jour_sans_donnee),
+    aes(xintercept = date_jour),
+    colour = "grey60", linetype = "dotted"
+  ) +
+  geom_line(aes(y = n_passages), colour = couleur_main, alpha = 0.35) +
+  geom_line(aes(y = moy_mobile_30), colour = couleur_main, linewidth = 1) +
+  labs(
+    title = "Passages quotidiens de la pop dans le Top 200 Global",
+    subtitle = "Courbe claire : valeur du jour ; courbe foncée : moyenne mobile sur 30 jours",
+    x = NULL,
+    y = "Nombre de passages (sur 200 positions)"
+  ) +
+  theme_minimal()
+```
+
+**Résultat** : le nombre de passages `pop` dans le Top 200 Global varie entre 51 et 114 par jour. La moyenne mobile sur 30 jours monte jusqu'à environ 108 vers mi-2017, baisse jusqu'à environ 65 à l'automne 2018, remonte à environ 93 fin 2019, puis retombe à environ 61 vers l'été 2020 avant une reprise (environ 79 en novembre 2020). Quelques pics journaliers isolés dépassent la tendance (début janvier 2019, fin 2019).
+
+**Interprétation** : la série n'est pas stable : elle a une tendance qui change de sens plusieurs fois (hausse, baisse, hausse, baisse), en plus de variations de court terme. La part de la pop dans le Top 200 ne suit donc pas une simple droite, ce qui aura son importance pour la prévision.
+
+**Limite** : le graphique décrit les passages, pas un nombre de morceaux distincts ni les écoutes. Les 5 jours sans donnée sont repérés par des pointillés, mais restent peu visibles à cette échelle. Les genres vides, plus nombreux mi-2018, peuvent diminuer le niveau de la série à cette période.
