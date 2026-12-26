@@ -119,3 +119,64 @@ chart_flags |>
 **Limite** : l'origine des genres vides n'est pas documentée.
 
 
+# 4. Préparation des tables analytiques
+
+## 4.1 Conversion de la date
+
+```{r}
+# Table de travail : date d'origine (texte) et date convertie
+chart_dates <- chart_flags |>
+  mutate(date_jour = dmy(date)) |>
+  select(id_ligne_raw, date, date_jour)
+```
+
+```{r}
+# Contrôles de la conversion de la date
+chart_dates |>
+  summarise(
+    n_lignes        = n(),
+    n_date_na       = sum(is.na(date_jour)),
+    n_date_vide     = sum(date == ""),
+    date_min        = min(date_jour, na.rm = TRUE),
+    date_max        = max(date_jour, na.rm = TRUE),
+    n_jours_distincts = n_distinct(date_jour, na.rm = TRUE)
+  )
+```
+
+**Résultat** : les 9 807 001 lignes sont conservées. Une seule date n'a pas pu être convertie (`NA`) : celle de la ligne entièrement vide. Les dates vont du 01/01/2017 au 05/11/2020, avec 1 401 jours distincts.
+
+**Interprétation** : la conversion `dmy()` est fiable. Entre ces deux dates, 1 405 jours sont possibles : 4 jours n'ont donc aucune ligne dans le fichier.
+
+**Limite** : à ce stade, on ne sait pas si ces 4 jours sont des jours sans collecte ou de vrais jours sans passage.
+
+## 4.2 Grille complète des jours
+
+```{r}
+# Grille : un jour par ligne, du premier au dernier jour du chart
+grille_jours <- tibble(
+  date_jour = seq(
+    from = min(chart_dates$date_jour, na.rm = TRUE),
+    to   = max(chart_dates$date_jour, na.rm = TRUE),
+    by   = "day"
+  )
+)
+
+# Jours réellement présents dans le fichier (sans la ligne vide)
+jours_presents <- chart_dates |>
+  filter(!is.na(date_jour)) |>
+  distinct(date_jour)
+
+# Jours de la grille sans aucune ligne dans le fichier
+jours_manquants <- grille_jours |>
+  anti_join(jours_presents, by = "date_jour")
+
+# Contrôles
+nrow(grille_jours)
+nrow(jours_presents)
+jours_manquants
+```
+**Résultat** : la grille complète compte 1 405 jours ; le fichier en couvre 1 401. Quatre jours n'ont aucune ligne : 2017-02-23, 2017-05-30, 2017-05-31 et 2017-06-02.
+
+**Interprétation** : ces jours sont absents du fichier, pas seulement sans titre du genre étudié. Trois d'entre eux sont regroupés fin mai - début juin 2017, ce qui évoque une interruption de collecte plutôt qu'une absence d'écoutes.
+
+**Limite** : le fichier n'explique pas ces absences. Elles resteront signalées comme jours sans donnée.
