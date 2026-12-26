@@ -48,14 +48,12 @@ nrow(chart_raw)
 ncol(chart_raw)
 ```
 
-**Résultat** : 9 807 001 lignes et 5 colonnes (`country`, `date`, `position`, `uri`, `genre`). Seules les colonnes utiles ont été chargées ; les colonnes `track`, `title` et `artist` du fichier d'origine ne sont pas lues.
-
 ```{r}
 # Structure : noms et types des colonnes
 glimpse(chart_raw)
 ```
 
-**Résultat** : 4 colonnes de texte et 1 colonne numérique (`position`). La colonne `date` est du texte au format jour/mois/année (`"05/11/2020"`) : elle sera convertie en date à l'étape 4.
+**Résultat** : 9 807 001 lignes et 5 colonnes (`country`, `date`, `position`, `uri`, `genre`) : 4 colonnes de texte et 1 colonne numérique (`position`). Seules les colonnes utiles ont été chargées ; `track`, `title` et `artist` ne sont pas lues. La colonne `date` est du texte au format jour/mois/année (`"05/11/2020"`) : elle est convertie en date en section 4.1.
 
 ```{r}
 # Valeurs manquantes par colonne
@@ -64,17 +62,11 @@ chart_raw |>
   pivot_longer(everything(), names_to = "colonne", values_to = "n_na")
 ```
 
-**Résultat** : une seule valeur manquante (`NA`), dans `position`.
-
-**Limite** : `is.na()` ne détecte pas les cellules vides de type texte (`""`). Elles sont comptées séparément ci-dessous.
-
 ```{r}
 # Ligne avec position manquante
 chart_raw |>
   filter(is.na(position))
 ```
-
-**Résultat** : cette ligne est entièrement vide (`country`, `date`, `uri` et `genre` sont vides, `position` est `NA`). Elle ne contient aucune information exploitable.
 
 ```{r}
 # Valeurs vides ("") par colonne de texte
@@ -83,9 +75,11 @@ chart_raw |>
   pivot_longer(everything(), names_to = "colonne", values_to = "n_vides")
 ```
 
-**Résultat** : 1 cellule vide dans `country`, `date` et `uri` (la ligne vide ci-dessus) et 224 376 dans `genre`, soit environ 2,29 % des lignes.
+**Résultat** : une seule valeur manquante (`NA`), dans `position`. Elle appartient à une ligne entièrement vide (`country`, `date`, `uri` et `genre` vides). Le comptage des cellules vides de type texte (`""`) trouve 1 cellule vide dans `country`, `date` et `uri` (cette même ligne) et 224 376 dans `genre`, soit environ 2,29 % des lignes.
 
-**Interprétation** : les lignes sans genre sont de vrais passages dans le Top 200, dont le genre n'est pas renseigné. Elles ne peuvent pas entrer dans la série d'un genre, mais elles servent à la série totale du marché (diagnostic des jours à zéro à l'étape 4). Elles sont donc signalées par un indicateur, pas supprimées (section 4).
+**Interprétation** : la ligne vide est inutilisable. Les lignes sans genre sont de vrais passages dans le Top 200, dont le genre n'est pas renseigné.
+
+**Limite** : `is.na()` ne détecte pas les cellules vides de type texte, d'où le comptage séparé des `""`. L'origine des genres vides n'est pas documentée.
 
 ## 3.1 Signalement des anomalies : chart_flags
 
@@ -112,12 +106,30 @@ chart_flags |>
   pivot_longer(everything(), names_to = "signalement", values_to = "n_lignes") |>
   mutate(part_pct = round(100 * n_lignes / nrow(chart_flags), 3))
 ```
-**Résultat** : aucune ligne perdue (9 807 001). 1 ligne entièrement vide et 224 376 lignes sans genre (2,29 %).
 
-**Interprétation** : la ligne vide est inutilisable. Les lignes sans genre sont de vrais passages au Top 200 : elles sont exclues de la série d'un genre, mais gardées dans la série totale du marché (section 4.3).
+**Résultat** : le contrôle confirme qu'aucune ligne n'est perdue (9 807 001). Les deux indicateurs reprennent les comptes de la section 3 : 1 ligne vide et 224 376 lignes sans genre (2,29 %).
 
-**Limite** : l'origine des genres vides n'est pas documentée.
+**Interprétation** : la ligne vide est exclue de toute analyse. Les lignes sans genre ne peuvent pas entrer dans la série d'un genre, mais restent dans la table pour les comptages de marché. Rien n'est supprimé : les indicateurs permettent de les retrouver à tout moment.
 
+## 3.2 Marchés et genres disponibles
+
+```{r}
+# Nombre de lignes par marché
+chart_raw |>
+  count(country, sort = TRUE)
+```
+
+```{r}
+# Nombre de ligne par genre
+chart_raw |>
+  count(genre, sort = TRUE)
+```
+
+**Résultat** : le chart couvre 35 marchés, dont `Global`, avec 280 200 lignes chacun, plus la ligne vide. Il contient 21 genres et les lignes sans genre. `pop` domine avec 3 885 239 lignes (environ 40 %), devant `hip hop` (1 394 514).
+
+**Interprétation** : `else` est une vraie catégorie (280 894 lignes), à ne pas confondre avec les genres vides. `pop` et `k-pop` sont deux genres distincts : le filtre utilisera l'égalité exacte.
+
+**Limite** : une ligne est un passage dans le Top 200, pas un morceau distinct.
 
 # 4. Préparation des tables analytiques
 
@@ -145,9 +157,7 @@ chart_dates |>
 
 **Résultat** : les 9 807 001 lignes sont conservées. Une seule date n'a pas pu être convertie (`NA`) : celle de la ligne entièrement vide. Les dates vont du 01/01/2017 au 05/11/2020, avec 1 401 jours distincts.
 
-**Interprétation** : la conversion `dmy()` est fiable. Entre ces deux dates, 1 405 jours sont possibles : 4 jours n'ont donc aucune ligne dans le fichier.
-
-**Limite** : à ce stade, on ne sait pas si ces 4 jours sont des jours sans collecte ou de vrais jours sans passage.
+**Interprétation** : la conversion `dmy()` est fiable. Chaque marché ayant 280 200 lignes, soit 1 401 jours × 200 positions, le chart contient un Top 200 complet pour chaque jour présent.
 
 ## 4.2 Grille complète des jours
 
@@ -175,8 +185,86 @@ nrow(grille_jours)
 nrow(jours_presents)
 jours_manquants
 ```
-**Résultat** : la grille complète compte 1 405 jours ; le fichier en couvre 1 401. Quatre jours n'ont aucune ligne : 2017-02-23, 2017-05-30, 2017-05-31 et 2017-06-02.
 
-**Interprétation** : ces jours sont absents du fichier, pas seulement sans titre du genre étudié. Trois d'entre eux sont regroupés fin mai - début juin 2017, ce qui évoque une interruption de collecte plutôt qu'une absence d'écoutes.
+**Résultat** : la grille compte 1 405 jours et le fichier en couvre 1 401. Quatre jours n'ont aucune ligne : 2017-02-23, 2017-05-30, 2017-05-31 et 2017-06-02.
 
-**Limite** : le fichier n'explique pas ces absences. Elles resteront signalées comme jours sans donnée.
+**Interprétation** : ces jours sont absents du fichier pour tous les marchés (ils ont tous le même nombre de lignes), pas seulement pour le genre étudié. Trois d'entre eux sont regroupés fin mai - début juin 2017, ce qui évoque une interruption de collecte plutôt qu'une absence d'écoutes.
+
+**Limite** : le fichier n'explique pas ces absences. Ils resteront signalés comme jours sans donnée, sans valeur inventée.
+
+## 4.3 Passages du genre par jour
+
+```{r}
+# Lignes du marché et du genre cibles, rattachées à leur date convertie
+serie_genre_jour <- chart_flags |>
+  filter(country == marche_cible, genre == genre_cible) |>
+  select(id_ligne_raw) |>
+  inner_join(
+    chart_dates |> select(id_ligne_raw, date_jour),
+    by = "id_ligne_raw"
+  ) |>
+  count(date_jour, name = "n_passages")
+
+# Contrôles
+nrow(serie_genre_jour)
+sum(serie_genre_jour$n_passages)
+range(serie_genre_jour$n_passages)
+```
+
+```{r}
+# Référence : nombre de lignes du genre et du marché dans chart_raw
+chart_raw |>
+  filter(country == marche_cible, genre == genre_cible) |>
+  nrow()
+```
+
+**Résultat** : la série du genre `pop` sur `Global` compte 1 400 jours et 114 440 passages, un total identique à la référence calculée sur `chart_raw`. Le nombre de passages par jour varie de 51 à 114 (sur 200 positions possibles).
+
+**Interprétation** : la jointure ne perd ni ne duplique aucune ligne. La série compte 1 400 jours sur les 1 401 du fichier : un jour présent n'a aucun passage `pop` sur `Global` (examiné en 4.4).
+
+**Limite** : cette série ne contient que les jours avec au moins un passage ; les jours sans passage seront ajoutés avec la grille complète.
+
+## 4.4 Diagnostic des jours sans genre
+
+```{r}
+# Jour présent dans le fichier mais sans passage du genre cible
+jour_sans_genre <- jours_presents |>
+  anti_join(serie_genre_jour, by = "date_jour")
+
+jour_sans_genre
+```
+
+```{r}
+# Genres des lignes du marché cible ce jour-là
+chart_flags |>
+  filter(country == marche_cible) |>
+  select(id_ligne_raw, genre) |>
+  inner_join(
+    chart_dates |>
+      filter(date_jour %in% jour_sans_genre$date_jour) |>
+      select(id_ligne_raw, date_jour),
+    by = "id_ligne_raw"
+  ) |>
+  count(date_jour, genre, sort = TRUE)
+```
+
+```{r}
+# Lignes sans genre par jour, tous marchés confondus
+genre_vide_par_jour <- chart_flags |>
+  filter(flag_genre_vide) |>
+  select(id_ligne_raw) |>
+  inner_join(
+    chart_dates |> select(id_ligne_raw, date_jour),
+    by = "id_ligne_raw"
+  ) |>
+  count(date_jour, name = "n_genre_vide", sort = TRUE)
+
+nrow(genre_vide_par_jour)
+genre_vide_par_jour |> slice_head(n = 15)
+```
+
+**Résultat** : le seul jour présent sans passage `pop` sur `Global` est le 2018-06-09 : ce jour-là, les 200 lignes du Top 200 Global ont un genre vide. Plus largement, les lignes sans genre concernent chaque jour du fichier, avec un maximum de 654 lignes en un jour (sur 7 000 possibles, tous marchés confondus). Treize des quinze jours les plus touchés sont en 2018, dont neuf en juillet. Le 9 juin 2018 n'en fait pas partie.
+
+**Interprétation** : l'absence de `pop` le 9 juin 2018 vient d'un genre non renseigné, pas d'une absence réelle du genre : ce jour sera traité comme une donnée manquante, et non comme un zéro. Les genres vides sont répartis sur toute la période, avec un pic mi-2018 ; ils ne sont pas concentrés sur quelques jours entiers.
+
+**Limite** : la cause des genres vides est inconnue. Sur les jours très touchés, le nombre de passages `pop` est probablement sous-estimé, car une partie des lignes sans genre pourrait appartenir à ce genre.
