@@ -468,3 +468,408 @@ serie_annuelle |>
 **Interprétation** : une saisonnalité annuelle se dessine (creux à l'automne, hausse en fin d'année).
 
 **Limite** : seuls 2018 et 2019 sont complets, les autres années ne couvrent que 5 à 6 mois. Chaque mois n'est vu que 2 à 3 fois. Le motif est donc indicatif.
+
+# 5. Prévision avec Prophet
+
+**Objectif** : prévoir la présence de la pop dans le Top 200 Global. On évalue d'abord le modèle sur les 90 derniers jours, tenus à l'écart, puis on produit la prévision à 6 mois.
+
+## 5.1 Préparation de la table pour Prophet
+
+Prophet exige deux colonnes nommées `ds` (la date) et `y` (la valeur à prévoir). On crée une table de travail à part, sans modifier `serie_quotidienne`. Les 5 jours sans donnée sont retirés de cette copie.
+
+```{r}
+library(prophet)
+
+# Table de travail pour Prophet : colonnes imposées ds (date) et y (valeur)
+donnees_prophet <- serie_quotidienne |>
+  filter(!is.na(n_passages)) |>
+  transmute(ds = date_jour, y = n_passages)
+
+# Contrôles
+nrow(donnees_prophet)          # nombre de jours conservés (jours sans donnée exclus)
+range(donnees_prophet$ds)      # première et dernière date
+class(donnees_prophet$ds)      # doit être "Date" (format attendu par Prophet)
+sum(donnees_prophet$y)         # doit égaler la somme de serie_quotidienne
+```
+
+## 5.2 Découpage entraînement / test
+
+Le modèle est entraîné sur toute la série sauf les `jours_test` derniers jours. Ces derniers jours servent de test.
+
+```{r}
+# Date de coupure : dernier jour de la série moins jours_test jours
+date_coupure <- max(donnees_prophet$ds) - jours_test
+
+# Entraînement : jusqu'à la date de coupure incluse
+donnees_train <- donnees_prophet |>
+  filter(ds <= date_coupure)
+
+# Test : après la date de coupure
+donnees_test <- donnees_prophet |>
+  filter(ds > date_coupure)
+
+# Contrôles
+date_coupure                                   # dernier jour d'entraînement
+nrow(donnees_train)                            # taille de l'entraînement
+nrow(donnees_test)                             # taille du test (= jours_test)
+nrow(donnees_train) + nrow(donnees_test)       # doit égaler nrow(donnees_prophet)
+max(donnees_train$ds) < min(donnees_test$ds)   # doit être TRUE
+```
+
+## 5.3 Entraînement du modèle
+
+Le modèle est configuré avec les saisonnalités hebdomadaire et annuelle actives, et la saisonnalité quotidienne désactivée (une seule valeur par jour). Il est ajusté uniquement sur `donnees_train`.
+
+```{r}
+# Configuration du modèle (pas encore ajusté)
+modele_test <- prophet(
+  yearly.seasonality = TRUE,
+  weekly.seasonality = TRUE,
+  daily.seasonality  = FALSE
+)
+
+# Ajustement sur l'entraînement uniquement
+modele_test <- fit.prophet(modele_test, donnees_train)
+
+# Contrôles
+class(modele_test)
+names(modele_test$seasonalities)   # saisonnalités effectivement actives
+nrow(modele_test$history)          # nombre de jours utilisés pour l'ajustement
+```
+
+## 5.4 Prévision sur la période de test
+
+On demande au modèle ajusté de prévoir les dates de la période de test. Les valeurs réelles ne lui sont pas transmises : elles servent ensuite à mesurer l'écart.
+
+```{r}
+# Seules les dates sont transmises au modèle
+dates_test <- donnees_test |>
+  select(ds)
+
+# Prévision sur ces dates
+prevision_test <- predict(modele_test, dates_test)
+
+# Contrôles
+nrow(prevision_test)                        # une ligne par jour de test
+sum(is.na(prevision_test$yhat))             # aucune valeur prévue manquante
+class(prevision_test$ds)                    # type de la colonne date renvoyée
+prevision_test |>
+  select(ds, yhat, yhat_lower, yhat_upper) |>
+  head()
+```
+
+## 5.5 Comparaison prévu / réel sur la période de test
+
+Table de travail : une ligne par jour de test (grain = le jour), clé de jointure = `ds`. On part de `donnees_test` pour conserver tous les jours de test.
+
+```{r}
+# Prévisions : conversion de ds en Date pour qu'il corresponde à donnees_test
+prevision_test_jour <- prevision_test |>
+  mutate(ds = lubridate::as_date(ds)) |>
+  select(ds, yhat, yhat_lower, yhat_upper)
+
+# Jointure : tous les jours de test, avec leur valeur prévue
+comparaison_test <- donnees_test |>
+  left_join(prevision_test_jour, by = "ds")
+
+# Contrôles
+nrow(comparaison_test)                       # doit égaler le nombre de jours de test
+sum(is.na(comparaison_test$yhat))            # jours de test sans prévision
+anyDuplicated(comparaison_test$ds)           # 0 = aucune date en double
+anti_join(donnees_test, prevision_test_jour, by = "ds") |> nrow()   # jours de test sans correspondance
+```
+
+## 5.6 Mesure de l'erreur sur la période de test
+
+On calcule l'écart entre valeur réelle et valeur prévue pour chaque jour, puis on le résume par trois indicateurs : MAE, RMSE, MAPE.
+
+```{r}
+# Table de travail : erreurs jour par jour
+erreurs_test <- comparaison_test |>
+  mutate(erreur      = y - yhat,
+         erreur_abs  = abs(erreur),
+         erreur_pct  = erreur_abs / y * 100)
+
+# Indicateurs globaux sur les jours de test
+metriques_test <- erreurs_test |>
+  summarise(
+    MAE  = round(mean(erreur_abs), 2),
+    RMSE = round(sqrt(mean(erreur^2)), 2),
+    MAPE = round(mean(erreur_pct), 2)
+  )
+
+metriques_test
+
+# Contrôle : valeurs réelles minimales (la MAPE est instable près de zéro)
+min(erreurs_test$y)
+```
+
+## 5.7 Valeurs réelles et prévues sur la période de test
+
+```{r}
+# Sens de l'erreur moyenne : positif = le modèle sous-estime, négatif = il surestime
+mean(erreurs_test$erreur)
+
+ggplot(erreurs_test, aes(x = ds)) +
+  geom_ribbon(aes(ymin = yhat_lower, ymax = yhat_upper),
+              fill = couleur_main, alpha = 0.2) +
+  geom_line(aes(y = yhat, colour = "Prévu"), linewidth = 0.8) +
+  geom_line(aes(y = y, colour = "Réel"), linewidth = 0.8) +
+  scale_colour_manual(values = c("Réel" = "grey30", "Prévu" = couleur_main)) +
+  labs(
+    title = "Passages pop dans le Top 200 Global : réel et prévu sur les 90 jours de test",
+    subtitle = "Zone colorée : intervalle d'incertitude à 80 %",
+    x = NULL,
+    y = "Nombre de passages",
+    colour = NULL
+  ) +
+  theme_minimal()
+```
+
+## 5.8 Composantes du modèle d'évaluation
+
+```{r}
+# Prévision sur toutes les dates connues (entraînement + test)
+prevision_toutes_dates <- predict(modele_test, donnees_prophet |> select(ds))
+
+# Composantes : tendance, saisonnalité hebdomadaire, saisonnalité annuelle
+prophet_plot_components(modele_test, prevision_toutes_dates)
+```
+
+## 5.9 Série réelle et ajustement du modèle
+
+```{r}
+# Table de travail : réel, ajustement et tendance sur toutes les dates connues
+ajustement_complet <- donnees_prophet |>
+  left_join(
+    prevision_toutes_dates |>
+      mutate(ds = lubridate::as_date(ds)) |>
+      select(ds, yhat, trend),
+    by = "ds"
+  )
+
+nrow(ajustement_complet)
+
+ggplot(ajustement_complet, aes(x = ds)) +
+  geom_line(aes(y = y, colour = "Réel"), linewidth = 0.4) +
+  geom_line(aes(y = yhat, colour = "Ajustement du modèle"), linewidth = 0.6) +
+  geom_line(aes(y = trend, colour = "Tendance"), linewidth = 0.8) +
+  geom_vline(xintercept = date_coupure, linetype = "dashed", colour = "grey40") +
+  scale_colour_manual(values = c("Réel" = "grey60",
+                                 "Ajustement du modèle" = couleur_main,
+                                 "Tendance" = "steelblue")) +
+  labs(
+    title = "Série réelle, ajustement et tendance estimée par Prophet",
+    subtitle = "Trait pointillé : début de la période de test",
+    x = NULL,
+    y = "Nombre de passages",
+    colour = NULL
+  ) +
+  theme_minimal()
+```
+
+## 5.10 Contrôle des genres manquants autour de la coupure
+
+```{r}
+controle_genre_mensuel <- chart_raw |>                       
+  mutate(date = dmy(date)) |>               # conversion de la date (format jour-mois-année du fichier brut)                 
+  filter(country == marche_cible, !is.na(date),
+         date >= as.Date("2020-04-01")) |>
+  mutate(mois = floor_date(date, "month")) |>
+  group_by(mois) |>
+  summarise(
+    n_lignes         = n(),
+    n_sans_genre     = sum(is.na(genre) | genre == ""),
+    part_sans_genre  = round(100 * n_sans_genre / n_lignes, 1),
+    n_pop            = sum(genre == genre_cible, na.rm = TRUE)
+  )
+
+controle_genre_mensuel
+```
+
+### Interprétation de l'évaluation
+
+Sur les 90 derniers jours, le modèle obtient une MAE de 18,1 passages par jour, un RMSE de 19,3 et une MAPE de 23,7 %. L'erreur moyenne vaut +18,08 : elle est presque égale à la MAE, donc le modèle sous-estime presque tous les jours. Le graphique réel/prévu montre que le réel reste au-dessus de l'intervalle à 80 % pendant presque toute la période.
+
+Les composantes du modèle sont cohérentes avec l'exploration : le rythme hebdomadaire (jours en semaine plus élevés, vendredi et samedi plus bas) et le creux d'octobre sont retrouvés. L'écart vient de la tendance : elle baisse en continu après fin 2019 et suit le creux de mai à juillet 2020 (environ 63 passages par jour en juillet), puis le réel remonte autour de 76 dès août. La part de genres manquants (0,9 % en juillet, 1,8 % en août) ne peut pas expliquer ce saut.
+
+**Limite :** la période de test commence juste après un point bas. Ces métriques mesurent donc surtout la difficulté à anticiper un changement de niveau, et non la qualité du modèle sur une période stable. Elles ne sont pas à lire comme la précision attendue de la prévision à 6 mois.
+
+## 5.12 Référence naïve : moyenne des 28 derniers jours d'entraînement
+
+```{r}
+# Premier jour du test
+date_debut_test <- min(lubridate::as_date(erreurs_test$ds))
+
+# Niveau naïf : moyenne des 28 derniers jours avant le test
+niveau_naif <- donnees_prophet |>
+  filter(ds < date_debut_test) |>
+  slice_tail(n = 28) |>
+  summarise(moyenne = mean(y)) |>
+  pull(moyenne)
+
+niveau_naif
+
+# Mêmes métriques que pour Prophet
+metriques_naif <- erreurs_test |>
+  mutate(erreur_naif = y - niveau_naif) |>
+  summarise(
+    MAE  = mean(abs(erreur_naif)),
+    RMSE = sqrt(mean(erreur_naif^2)),
+    MAPE = mean(abs(erreur_naif) / y) * 100
+  )
+
+metriques_naif
+```
+
+## 5.13 Seconde fenêtre de test
+
+```{r}
+evaluer_fenetre <- function(donnees, fin_entrainement, nb_jours = jours_test) {
+
+  fin_entrainement <- as.Date(fin_entrainement)
+
+  # Entraînement : tout ce qui précède, jusqu'à la date de fin incluse
+  train <- donnees |> filter(ds <= fin_entrainement)
+
+  # Test : les nb_jours jours qui suivent immédiatement
+  test <- donnees |> filter(ds > fin_entrainement,
+                            ds <= fin_entrainement + nb_jours)
+
+  # Modèle : mêmes réglages que modele_test
+  modele <- prophet(
+    train,
+    yearly.seasonality  = TRUE,
+    weekly.seasonality  = TRUE,
+    daily.seasonality   = FALSE
+  )
+
+  # Prévision Prophet sur les dates du test
+  prevision <- predict(modele, test |> select(ds)) |>
+    mutate(ds = lubridate::as_date(ds)) |>
+    select(ds, yhat)
+
+  # Niveau naïf : moyenne des 28 derniers jours d'entraînement
+  niveau_naif <- mean(tail(train$y, 28))
+
+  comparaison <- test |>
+    left_join(prevision, by = "ds") |>
+    mutate(err_prophet = y - yhat,
+           err_naif    = y - niveau_naif)
+
+  tibble(
+    fenetre_test = paste(min(test$ds), "->", max(test$ds)),
+    n_test       = nrow(test),
+    methode      = c("Prophet", "Naïf"),
+    MAE  = c(mean(abs(comparaison$err_prophet)),
+             mean(abs(comparaison$err_naif))),
+    RMSE = c(sqrt(mean(comparaison$err_prophet^2)),
+             sqrt(mean(comparaison$err_naif^2))),
+    MAPE = c(mean(abs(comparaison$err_prophet) / comparaison$y) * 100,
+             mean(abs(comparaison$err_naif) / comparaison$y) * 100)
+  )
+}
+
+# Fenêtre 1 (contrôle) : le test d'origine
+fin_fenetre_1 <- date_debut_test - 1
+# Fenêtre 2 : les 90 jours précédents
+fin_fenetre_2 <- fin_fenetre_1 - jours_test
+
+resultats_fenetres <- bind_rows(
+  evaluer_fenetre(donnees_prophet, fin_fenetre_1),
+  evaluer_fenetre(donnees_prophet, fin_fenetre_2)
+)
+
+resultats_fenetres
+```
+
+## 5.14 Interprétation des deux fenêtres de test
+
+Le modèle a été évalué sur deux périodes de 90 jours, chacune après un entraînement sur les données précédentes. Il est comparé à une prévision naïve (moyenne des 28 derniers jours d'entraînement).
+
+- **10 mai → 7 août 2020** : Prophet se trompe en moyenne de 7,3 morceaux par jour (MAPE 11,2 %), contre 7,6 pour la prévision naïve. Les deux méthodes se valent.
+- **8 août → 5 novembre 2020** : Prophet se trompe en moyenne de 18,1 morceaux par jour (MAPE 23,7 %), contre 7,4 pour la prévision naïve. Prophet sous-estime presque tous les jours : sa tendance continue de baisser, alors que le nombre de passages remonte autour de 76 par jour.
+
+## 5.15 Modèle final et prévision à 6 mois
+
+```{r}
+# Dernier jour connu et fin de la prévision
+derniere_date      <- max(donnees_prophet$ds)
+date_fin_prevision <- derniere_date %m+% months(horizon_mois)
+nb_jours_futurs    <- as.numeric(date_fin_prevision - derniere_date)
+
+# Ré-entraînement sur toutes les données (mêmes réglages que l'évaluation)
+modele_final <- prophet(
+  donnees_prophet,
+  yearly.seasonality = TRUE,
+  weekly.seasonality = TRUE,
+  daily.seasonality  = FALSE
+)
+
+# Dates passées + dates futures, puis prévision
+futur            <- make_future_dataframe(modele_final, periods = nb_jours_futurs)
+prevision_finale <- predict(modele_final, futur)
+
+# Contrôles
+derniere_date
+date_fin_prevision
+nb_jours_futurs
+nrow(futur) - nrow(donnees_prophet)
+
+prevision_finale |>
+  select(ds, yhat, yhat_lower, yhat_upper) |>
+  tail(3)
+```
+
+## 5.16 Prévision à 6 mois
+
+```{r}
+# Les 12 derniers mois réels
+historique_recent <- donnees_prophet |>
+  filter(ds >= derniere_date - 365)
+
+# Seulement la partie future de la prévision
+prevision_future <- prevision_finale |>
+  mutate(ds = lubridate::as_date(ds)) |>
+  filter(ds > derniere_date)
+
+nrow(prevision_future)   # doit valoir 181
+
+ggplot() +
+  geom_ribbon(data = prevision_future,
+              aes(x = ds, ymin = yhat_lower, ymax = yhat_upper),
+              fill = couleur_main, alpha = 0.2) +
+  geom_line(data = historique_recent,
+            aes(x = ds, y = y, colour = "Réel"), linewidth = 0.5) +
+  geom_line(data = prevision_future,
+            aes(x = ds, y = yhat, colour = "Prévision"), linewidth = 0.8) +
+  geom_vline(xintercept = derniere_date, linetype = "dashed", colour = "grey40") +
+  scale_colour_manual(values = c("Réel" = "grey30", "Prévision" = couleur_main)) +
+  labs(
+    title = "Passages pop dans le Top 200 Global : prévision à 6 mois",
+    subtitle = "Zone colorée : intervalle d'incertitude à 80 % | Trait pointillé : dernier jour connu",
+    x = NULL,
+    y = "Nombre de passages",
+    colour = NULL
+  ) +
+  theme_minimal()
+```
+
+## 5.17 Composantes du modèle final
+
+```{r}
+#| warning: false
+prophet_plot_components(modele_final, prevision_finale)
+```
+
+## 5.18 Lecture de la prévision à 6 mois
+
+Le modèle ré-entraîné sur toutes les données (jusqu'au 5 novembre 2020) prévoit environ 74 à 77 morceaux pop par jour début novembre, un pic d'environ 83 mi-décembre, puis une baisse progressive vers 66-68 début mai 2021 (intervalle à 80 % : environ 58 à 78 à cette date). Cette forme combine une tendance presque plate (environ 73 → 71), un rythme hebdomadaire (plus haut du lundi au jeudi, plus bas le vendredi et le samedi) et une saisonnalité annuelle avec un pic en décembre et un creux en juillet et en septembre.
+
+**Ce que la prévision peut dire :** le rythme hebdomadaire et le pic de fin d'année sont stables d'une année à l'autre, donc utiles pour planifier les sorties.
+
+**Ce qu'elle ne peut pas dire :**
+- Elle suppose que les motifs passés continuent. Un changement de niveau, comme celui d'août 2020, n'est pas anticipé : sur la fenêtre du 8 août au 5 novembre 2020, Prophet s'est trompé de 18,1 morceaux par jour, contre 7,4 pour une moyenne simple.
+- Sur la fenêtre précédente, il fait aussi bien qu'elle (7,3 contre 7,6) : il n'a donc pas montré d'avantage net sur une règle simple.
+- L'intervalle ne couvre pas ce type de rupture. La fiabilité diminue avec l'horizon : les chiffres du mois de mai sont moins sûrs que ceux de novembre.
+- La tendance du modèle final change fortement selon les derniers mois utilisés (elle descendait jusqu'à 57 avec le modèle du test, contre environ 71 ici).
