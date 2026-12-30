@@ -8,7 +8,10 @@ format:
 editor: visual
 ---
 
+
 # 1. Objectif et contexte métier
+
+MeloWave accompagne des labels qui veulent anticiper la place d'un genre dans le Top 200 pour planifier leurs sorties. Ce notebook construit la série quotidienne de présence du genre `pop` sur le marché `Global`, analyse sa tendance et ses saisonnalités, puis la prévoit à 6 mois avec Prophet, avec une évaluation sur une période de test. Il complète l'analyse par la cadence mensuelle des sorties.
 
 ## Paramètres de l'analyse
 
@@ -120,7 +123,7 @@ chart_raw |>
 ```
 
 ```{r}
-# Nombre de ligne par genre
+# Nombre de lignes par genre
 chart_raw |>
   count(genre, sort = TRUE)
 ```
@@ -351,7 +354,7 @@ ggplot(serie_quotidienne, aes(x = date_jour)) +
     colour = "grey60", linetype = "dotted"
   ) +
   geom_line(aes(y = n_passages), colour = couleur_main, alpha = 0.35) +
-  geom_line(aes(y = moy_mobile_30), colour = couleur_main, linewidth = 1) +
+  geom_line(aes(y = moy_mobile_30), colour = couleur_main, linewidth = 1, na.rm = TRUE) +
   labs(
     title = "Passages quotidiens de la pop dans le Top 200 Global",
     subtitle = "Courbe claire : valeur du jour ; courbe foncée : moyenne mobile sur 30 jours",
@@ -373,7 +376,7 @@ ggplot(serie_quotidienne, aes(x = date_jour)) +
 
 
 ```{r}
-# Étape 1 : copie de la série quotidienne (table de travail)
+# Étape 1 : écart à la moyenne centrée sur 28 jours et jour de la semaine
 serie_hebdo <- serie_quotidienne |>
   mutate(moy_centree_28 = frollmean(n_passages, n = 28, align = "center", na.rm = TRUE),
          ecart = n_passages - moy_centree_28,
@@ -413,7 +416,7 @@ serie_hebdo |>
 
 **Résultat** : la pop est environ 1 passage au-dessus de sa moyenne mobile du lundi au jeudi, et en dessous le vendredi (−1,8) et le samedi (−2,2). Le dimanche est proche de la moyenne (−0,5).
 
-**Interprétation** : la pop est un peu moins présente en fin de semaine. L'écart maximal est d'environ 3,5 passages sur un niveau de 60 à 110, donc le motif est modéré.
+**Interprétation** : la pop est un peu moins présente en fin de semaine. L'écart entre le jour le plus haut et le jour le plus bas est d'environ 3,5 passages sur un niveau de 60 à 110, donc le motif est modéré.
 
 **Limite** : les boîtes se chevauchent, car l'écart entre jours est du même ordre que le bruit quotidien. Le modèle Prophet (étape 5) servira de second avis.
 
@@ -463,6 +466,7 @@ serie_annuelle |>
   ) +
   theme_minimal()
 ```
+
 **Résultat** : l'écart à la moyenne sur 365 jours est le plus bas en septembre-octobre (environ −4,6) et le plus haut en décembre (+5,8) et février (+4). D'une année à l'autre, les niveaux varient, mais le sens des variations se répète : hausse de mars à avril et d'octobre à décembre, baisse de février à mars et d'août à septembre.
 
 **Interprétation** : une saisonnalité annuelle se dessine (creux à l'automne, hausse en fin d'année).
@@ -516,7 +520,7 @@ max(donnees_train$ds) < min(donnees_test$ds)   # doit être TRUE
 
 ## 5.3 Entraînement du modèle
 
-Le modèle est configuré avec les saisonnalités hebdomadaire et annuelle actives, et la saisonnalité quotidienne désactivée (une seule valeur par jour). Il est ajusté uniquement sur `donnees_train`.
+Le modèle est configuré avec les saisonnalités hebdomadaire et annuelle actives, car les deux motifs sont visibles dans l'exploration (4.7 et 4.8), et la saisonnalité quotidienne désactivée (une seule valeur par jour). Il est ajusté uniquement sur `donnees_train`.
 
 ```{r}
 # Configuration du modèle (pas encore ajusté)
@@ -627,6 +631,7 @@ ggplot(erreurs_test, aes(x = ds)) +
 ## 5.8 Composantes du modèle d'évaluation
 
 ```{r}
+#| warning: false
 # Prévision sur toutes les dates connues (entraînement + test)
 prevision_toutes_dates <- predict(modele_test, donnees_prophet |> select(ds))
 
@@ -687,7 +692,7 @@ controle_genre_mensuel
 
 ## 5.11 Interprétation de l'évaluation
 
-Sur les 90 derniers jours, le modèle obtient une MAE de 18,1 passages par jour, un RMSE de 19,3 et une MAPE de 23,7 %. L'erreur moyenne vaut +18,08 : elle est presque égale à la MAE, donc le modèle sous-estime presque tous les jours. Le graphique réel/prévu montre que le réel reste au-dessus de l'intervalle à 80 % pendant presque toute la période.
+Sur les 90 derniers jours, le modèle se trompe en moyenne de 18,1 passages par jour (MAE), avec un RMSE de 19,3 et une MAPE de 23,7%. La MAPE reste fiable : le minimum réel observé (65) est loin de zéro. L'erreur moyenne vaut +18,08 : elle est presque égale à la MAE, donc le modèle sous-estime presque tous les jours. Le graphique réel/prévu montre que le réel reste au-dessus de l'intervalle à 80 % pendant presque toute la période.
 
 Les composantes du modèle sont cohérentes avec l'exploration : le rythme hebdomadaire (jours en semaine plus élevés, vendredi et samedi plus bas) et le creux d'octobre sont retrouvés. L'écart vient de la tendance : elle baisse en continu après fin 2019 et suit le creux de mai à juillet 2020 (environ 63 passages par jour en juillet), puis le réel remonte autour de 76 dès août. La part de genres manquants (0,9 % en juillet, 1,8 % en août) ne peut pas expliquer ce saut.
 
@@ -785,8 +790,8 @@ resultats_fenetres
 
 Le modèle a été évalué sur deux périodes de 90 jours, chacune après un entraînement sur les données précédentes. Il est comparé à une prévision naïve (moyenne des 28 derniers jours d'entraînement).
 
-- **10 mai → 7 août 2020** : Prophet se trompe en moyenne de 7,3 morceaux par jour (MAPE 11,2 %), contre 7,6 pour la prévision naïve. Les deux méthodes se valent.
-- **8 août → 5 novembre 2020** : Prophet se trompe en moyenne de 18,1 morceaux par jour (MAPE 23,7 %), contre 7,4 pour la prévision naïve. Prophet sous-estime presque tous les jours : sa tendance continue de baisser, alors que le nombre de passages remonte autour de 76 par jour.
+- **10 mai → 7 août 2020** : Prophet se trompe en moyenne de 7,3 passages par jour (MAPE 11,2 %), contre 7,6 pour la prévision naïve. Les deux méthodes se valent.
+- **8 août → 5 novembre 2020** : Prophet se trompe en moyenne de 18,1 passages par jour (MAPE 23,7 %), contre 7,4 pour la prévision naïve. Prophet sous-estime presque tous les jours : sa tendance continue de baisser, alors que le nombre de passages remonte autour de 76 par jour.
 
 ## 5.15 Modèle final et prévision à 6 mois
 
@@ -862,12 +867,13 @@ prophet_plot_components(modele_final, prevision_finale)
 
 ## 5.18 Lecture de la prévision à 6 mois
 
-Le modèle ré-entraîné sur toutes les données (jusqu'au 5 novembre 2020) prévoit environ 74 à 77 morceaux pop par jour début novembre, un pic d'environ 83 mi-décembre, puis une baisse progressive vers 66-68 début mai 2021 (intervalle à 80 % : environ 58 à 78 à cette date). Cette forme combine une tendance presque plate (environ 73 → 71), un rythme hebdomadaire (plus haut du lundi au jeudi, plus bas le vendredi et le samedi) et une saisonnalité annuelle avec un pic en décembre et un creux en juillet et en septembre.
+Le modèle ré-entraîné sur toutes les données (jusqu'au 5 novembre 2020) prévoit environ 74 à 77 passages pop par jour début novembre, un pic d'environ 83 mi-décembre, puis une baisse progressive vers 66-68 début mai 2021 (intervalle à 80 % : environ 58 à 78 à cette date). Cette forme combine une tendance presque plate (environ 73 → 71), un rythme hebdomadaire (plus haut du lundi au jeudi, plus bas le vendredi et le samedi) et une saisonnalité annuelle avec un pic en décembre et un creux en juillet et en septembre.
 
-**Ce que la prévision peut dire :** le rythme hebdomadaire et le pic de fin d'année sont stables d'une année à l'autre, donc utiles pour planifier les sorties.
+**Ce que la prévision peut dire :** le rythme hebdomadaire et le pic de fin d'année sont stables sur les années observées (3 fins d'année), donc utiles pour planifier les sorties. Le vendredi, jour traditionnel de sortie des nouveautés, la pop est plutôt sous sa moyenne : il n'y a pas de pic ce jour-là, et les données ne permettent pas d'expliquer ce creux.
 
 **Ce qu'elle ne peut pas dire :**
-- Elle suppose que les motifs passés continuent. Un changement de niveau, comme celui d'août 2020, n'est pas anticipé : sur la fenêtre du 8 août au 5 novembre 2020, Prophet s'est trompé de 18,1 morceaux par jour, contre 7,4 pour une moyenne simple.
+
+- Elle suppose que les motifs passés continuent. Un changement de niveau, comme celui d'août 2020, n'est pas anticipé : sur la fenêtre du 8 août au 5 novembre 2020, Prophet s'est trompé de 18,1 passages par jour, contre 7,4 pour une moyenne simple.
 - Sur la fenêtre précédente, il fait aussi bien qu'elle (7,3 contre 7,6) : il n'a donc pas montré d'avantage net sur une règle simple.
 - L'intervalle ne couvre pas ce type de rupture. La fiabilité diminue avec l'horizon : les chiffres du mois de mai sont moins sûrs que ceux de novembre.
 - La tendance du modèle final change fortement selon les derniers mois utilisés (elle descendait jusqu'à 57 avec le modèle du test, contre environ 71 ici).
@@ -1012,7 +1018,7 @@ ggplot(profil_mois, aes(x = mois_nom, y = moyenne)) +
 
 - **Résultat** : pas de tendance nette, mais un rythme annuel : mois hauts en novembre (454 en moyenne), octobre (396) et mai (391), mois bas en juillet (208), janvier (232) et décembre (239). Le pic de novembre 2017 (538) est le maximum. L'été 2020 est plat (environ 220 à 235) puis la série remonte à environ 380 en octobre 2020.
 
-- **Interprétation** : la saisonnalité annuelle est forte et régulière. Une explication par le calendrier des sorties reste une hypothèse non testée.
+- **Interprétation** : la saisonnalité annuelle est marquée, mais elle repose sur peu d'années. Une explication par le calendrier des sorties reste une hypothèse non testée.
 
 - **Limite** : chaque moyenne repose sur 3 ou 4 valeurs (3 pour novembre et décembre).
 
@@ -1327,7 +1333,7 @@ sensibilite_ordre
 
 - 14 463 sorties sur 46 mois, soit 314 par mois en moyenne.
 - Pics en mai, octobre et novembre ; creux en juillet, décembre et janvier.
-- Tendance en baisse d'environ 13 % (de 331 à 287) selon Prophet.
+- Prophet estime une légère baisse de la tendance (environ 13%, de 331 à 287), que l'observation directe ne montre pas nettement..
 
 ## 7.2 Fiabilité des prévisions
 
@@ -1352,5 +1358,6 @@ La méthode simple est la moyenne des 28 derniers jours pour la série quotidien
 - S'appuyer sur le calendrier (semaine plus favorable que fin de semaine ; fin d'année forte pour la présence ; sorties concentrées en mai, octobre et novembre) plutôt que sur les chiffres prévus.
 - Lire la baisse de tendance comme un signal à surveiller, pas comme une certitude.
 - Refaire la prévision régulièrement avec les nouvelles données.
+- Ne pas confondre les deux séries : la présence dans le Top 200 (au plus haut en décembre) et les sorties (au plus bas en décembre et janvier) sont deux mesures différentes.
 
 **Perspective** : le notebook est paramétré par `genre_cible` et `marche_cible` ; il peut être relancé pour un autre genre (par exemple `hip hop`) afin de comparer l'évolution des goûts.
