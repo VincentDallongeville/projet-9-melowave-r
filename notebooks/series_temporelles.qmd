@@ -478,8 +478,6 @@ serie_annuelle |>
 Prophet exige deux colonnes nommées `ds` (la date) et `y` (la valeur à prévoir). On crée une table de travail à part, sans modifier `serie_quotidienne`. Les 5 jours sans donnée sont retirés de cette copie.
 
 ```{r}
-library(prophet)
-
 # Table de travail pour Prophet : colonnes imposées ds (date) et y (valeur)
 donnees_prophet <- serie_quotidienne |>
   filter(!is.na(n_passages)) |>
@@ -488,7 +486,7 @@ donnees_prophet <- serie_quotidienne |>
 # Contrôles
 nrow(donnees_prophet)          # nombre de jours conservés (jours sans donnée exclus)
 range(donnees_prophet$ds)      # première et dernière date
-class(donnees_prophet$ds)      # doit être "Date" (format attendu par Prophet)
+class(donnees_prophet$ds)      
 sum(donnees_prophet$y)         # doit égaler la somme de serie_quotidienne
 ```
 
@@ -687,7 +685,7 @@ controle_genre_mensuel <- chart_raw |>
 controle_genre_mensuel
 ```
 
-### Interprétation de l'évaluation
+## 5.11 Interprétation de l'évaluation
 
 Sur les 90 derniers jours, le modèle obtient une MAE de 18,1 passages par jour, un RMSE de 19,3 et une MAPE de 23,7 %. L'erreur moyenne vaut +18,08 : elle est presque égale à la MAE, donc le modèle sous-estime presque tous les jours. Le graphique réel/prévu montre que le réel reste au-dessus de l'intervalle à 80 % pendant presque toute la période.
 
@@ -873,3 +871,486 @@ Le modèle ré-entraîné sur toutes les données (jusqu'au 5 novembre 2020) pr�
 - Sur la fenêtre précédente, il fait aussi bien qu'elle (7,3 contre 7,6) : il n'a donc pas montré d'avantage net sur une règle simple.
 - L'intervalle ne couvre pas ce type de rupture. La fiabilité diminue avec l'horizon : les chiffres du mois de mai sont moins sûrs que ceux de novembre.
 - La tendance du modèle final change fortement selon les derniers mois utilisés (elle descendait jusqu'à 57 avec le modèle du test, contre environ 71 ici).
+
+# 6. Cadence mensuelle de sorties
+
+**Objectif** : construire la série mensuelle du nombre de sorties du genre cible, à partir des dates de sortie officielles, puis la prévoir avec Prophet.
+
+## 6.1 Source des dates de sortie
+
+```{r}
+# Lecture de la source brute : seules les colonnes utiles sont chargées
+releases_raw <- fread(
+  here("data_raw", "release_dates_genre_2017_2020.csv"),
+  select = c("Uri", "Release_date", "Genre_new")
+)
+
+# Dimensions et structure
+nrow(releases_raw)
+glimpse(releases_raw)
+```
+
+```{r}
+# Valeurs manquantes et vides par colonne
+colSums(is.na(releases_raw))
+
+releases_raw |>
+  summarise(across(where(is.character), ~ sum(.x == "", na.rm = TRUE))) |>
+  pivot_longer(everything(), names_to = "colonne", values_to = "n_vides")
+```
+
+```{r}
+# Unicité des morceaux : une ligne par Uri ?
+releases_raw |>
+  summarise(
+    n_lignes        = n(),
+    n_uri_distincts = n_distinct(Uri),
+    n_doublons_uri  = n_lignes - n_uri_distincts
+  )
+
+# Genres présents
+releases_raw |>
+  count(Genre_new, sort = TRUE)
+```
+
+```{r}
+# Étendue des dates de sortie
+range(releases_raw$Release_date)
+
+# Nombre de lignes du genre cible
+releases_raw |>
+  filter(Genre_new == genre_cible) |>
+  nrow()
+```
+
+- **Résultat** : 51 753 lignes, une par morceau (51 753 `Uri` distincts, aucun doublon), sans valeur manquante ni vide. `Release_date` est déjà une date, du 2017-01-01 au 2020-10-31. Les 21 genres sont les mêmes que dans le chart ; `pop` compte 14 463 lignes (environ 28 %).
+
+- **Interprétation** : aucune correction nécessaire.
+
+- **Limite** : le fichier ne contient que des morceaux entrés dans les classements, et il n'a pas de colonne marché.
+
+## 6.2 Comptage mensuel des sorties
+
+```{r}
+# Table de travail : sorties du genre cible uniquement (releases_raw reste intacte)
+sorties_pop_travail <- releases_raw |>
+  filter(Genre_new == genre_cible)
+
+# Ajout du mois de sortie (1er jour du mois)
+sorties_pop_travail <- sorties_pop_travail |>
+  mutate(mois = lubridate::floor_date(Release_date, unit = "month"))
+
+# Une ligne par mois avec le nombre de sorties
+sorties_mensuelles <- sorties_pop_travail |>
+  count(mois, name = "n_sorties") |>
+  arrange(mois)
+```
+
+```{r}
+# Contrôles
+nrow(sorties_mensuelles)
+sum(sorties_mensuelles$n_sorties)
+range(sorties_mensuelles$mois)
+summary(sorties_mensuelles$n_sorties)
+```
+
+- **Résultat** : 46 mois consécutifs, sans mois manquant ; la somme (14 463) est égale au nombre de lignes `pop`. Le nombre de sorties va de 187 à 538 par mois (médiane 326,5).
+
+- **Interprétation** : aucune ligne perdue, aucun mois à zéro à ajouter.
+
+- **Limite** : la date de sortie n'est pas la date d'entrée dans le classement.
+
+## 6.3 Visualisation de la série mensuelle
+
+```{r}
+couleur_main <- "#D4891A"
+
+ggplot(sorties_mensuelles, aes(x = mois, y = n_sorties)) +
+  geom_line(color = couleur_main, linewidth = 0.8) +
+  geom_point(color = couleur_main, size = 1.5) +
+  scale_x_date(date_breaks = "6 months", date_labels = "%b %Y") +
+  labs(
+    title = "Sorties mensuelles de morceaux pop présents dans les classements",
+    x = NULL,
+    y = "Nombre de sorties"
+  ) +
+  theme_minimal()
+```
+
+## 6.4 Profil moyen par mois de l'année
+
+```{r}
+# Profil moyen par mois calendaire (janvier à décembre)
+profil_mois <- sorties_mensuelles |>
+  mutate(mois_nom = lubridate::month(mois, label = TRUE, abbr = TRUE)) |>
+  group_by(mois_nom) |>
+  summarise(
+    n_annees = n(),
+    moyenne  = mean(n_sorties),
+    minimum  = min(n_sorties),
+    maximum  = max(n_sorties)
+  ) |>
+  arrange(mois_nom)
+
+profil_mois
+```
+
+```{r}
+couleur_main <- "#D4891A"
+
+ggplot(profil_mois, aes(x = mois_nom, y = moyenne)) +
+  geom_col(fill = couleur_main) +
+  geom_errorbar(aes(ymin = minimum, ymax = maximum), width = 0.3) +
+  labs(
+    title = "Sorties pop : profil moyen par mois de l'année",
+    subtitle = "Barres : moyenne ; traits : minimum et maximum observés",
+    x = NULL,
+    y = "Nombre de sorties"
+  ) +
+  theme_minimal()
+```
+
+- **Résultat** : pas de tendance nette, mais un rythme annuel : mois hauts en novembre (454 en moyenne), octobre (396) et mai (391), mois bas en juillet (208), janvier (232) et décembre (239). Le pic de novembre 2017 (538) est le maximum. L'été 2020 est plat (environ 220 à 235) puis la série remonte à environ 380 en octobre 2020.
+
+- **Interprétation** : la saisonnalité annuelle est forte et régulière. Une explication par le calendrier des sorties reste une hypothèse non testée.
+
+- **Limite** : chaque moyenne repose sur 3 ou 4 valeurs (3 pour novembre et décembre).
+
+## 6.5 Préparation et découpage entraînement/test
+
+```{r}
+# Format attendu par Prophet : colonnes ds (date) et y (valeur)
+donnees_prophet_mensuel <- sorties_mensuelles |>
+  rename(ds = mois, y = n_sorties)
+
+# Découpage : les mois_test derniers mois pour le test, le reste pour l'entraînement
+n_total <- nrow(donnees_prophet_mensuel)
+
+train_mensuel <- donnees_prophet_mensuel |>
+  slice_head(n = n_total - mois_test)
+
+test_mensuel <- donnees_prophet_mensuel |>
+  slice_tail(n = mois_test)
+```
+
+```{r}
+# Contrôles
+nrow(train_mensuel)
+range(train_mensuel$ds)
+nrow(test_mensuel)
+range(test_mensuel$ds)
+max(train_mensuel$ds) < min(test_mensuel$ds)
+```
+
+- **Résultat** : entraînement de 40 mois (janvier 2017 à avril 2020), test de 6 mois (mai à octobre 2020), test strictement postérieur.
+
+- **Limite** : le test est court et contient la période du début de la pandémie.
+
+## 6.6 Entraînement et prévision sur la période de test
+
+```{r}
+# Modèle Prophet entraîné uniquement sur la période d'entraînement
+modele_mensuel_test <- prophet(
+  train_mensuel,
+  yearly.seasonality  = TRUE,
+  weekly.seasonality  = FALSE,
+  daily.seasonality   = FALSE
+)
+
+# Table des dates à prévoir : historique + 6 mois suivants
+futur_test <- make_future_dataframe(
+  modele_mensuel_test,
+  periods = mois_test,
+  freq    = "month"
+)
+
+# Prévision sur toutes ces dates
+prevision_test_mensuel <- predict(modele_mensuel_test, futur_test)
+```
+
+```{r}
+# Contrôles
+nrow(futur_test)
+
+prevision_test_mensuel |>
+  select(ds, yhat, yhat_lower, yhat_upper) |>
+  tail(mois_test)
+```
+
+## 6.7 Évaluation sur la période de test
+
+```{r}
+# Table de travail : prévisions mises au même type de date que le test
+prevision_test_jointure <- prevision_test_mensuel |>
+  mutate(ds = as.Date(ds)) |>
+  select(ds, yhat, yhat_lower, yhat_upper)
+
+# Jointure : on garde les 6 mois du test (left_join sur test_mensuel)
+evaluation_test <- test_mensuel |>
+  mutate(ds = as.Date(ds)) |>
+  left_join(prevision_test_jointure, by = "ds")
+```
+
+```{r}
+# Contrôles de la jointure
+nrow(evaluation_test)
+sum(is.na(evaluation_test$yhat))
+evaluation_test
+```
+
+## 6.8 Indicateurs d'erreur
+
+```{r}
+# Erreurs mois par mois (réel - prévu)
+evaluation_test <- evaluation_test |>
+  mutate(
+    erreur     = y - yhat,
+    erreur_abs = abs(erreur),
+    erreur_pct = erreur_abs / y * 100
+  )
+
+evaluation_test
+```
+
+```{r}
+# Indicateurs globaux sur les 6 mois de test
+metriques_mensuel <- evaluation_test |>
+  summarise(
+    MAE  = mean(erreur_abs),
+    RMSE = sqrt(mean(erreur^2)),
+    MAPE = mean(erreur_pct)
+  )
+
+metriques_mensuel
+```
+
+## 6.9 Comparaison avec une prévision naïve saisonnière
+
+```{r}
+# Table de travail : valeur de l'an dernier, décalée d'un an pour s'aligner sur ds
+reference_annee_precedente <- donnees_prophet_mensuel |>
+  mutate(ds = as.Date(ds) + lubridate::years(1)) |>
+  select(ds, y_naif = y)
+
+# Jointure : on garde les 6 mois du test
+evaluation_naif <- test_mensuel |>
+  mutate(ds = as.Date(ds)) |>
+  left_join(reference_annee_precedente, by = "ds")
+
+nrow(evaluation_naif)
+sum(is.na(evaluation_naif$y_naif))
+evaluation_naif
+```
+
+```{r}
+# Erreurs et indicateurs de la méthode naïve
+evaluation_naif <- evaluation_naif |>
+  mutate(
+    erreur     = y - y_naif,
+    erreur_abs = abs(erreur),
+    erreur_pct = erreur_abs / y * 100
+  )
+
+metriques_naif_mensuel <- evaluation_naif |>
+  summarise(
+    MAE  = mean(erreur_abs),
+    RMSE = sqrt(mean(erreur^2)),
+    MAPE = mean(erreur_pct)
+  )
+
+metriques_naif_mensuel
+```
+
+- **Résultat** : MAE 47,9 ; RMSE 79,5 ; MAPE 20,8 %. La méthode « même mois l'an dernier » donne 74,7 ; 81,4 ; 28,0 %. Quatre mois sont prévus à 4 à 14 sorties près ; juin (222 réels pour 399 prévus) et août (234 pour 155) sont mal prévus.
+
+- **Interprétation** : Prophet réduit la MAE d'environ 36 % mais pas le RMSE : les gros écarts restent. Juin 2020 coïncide avec le début de la pandémie, sans que les données prouvent la cause.
+
+- **Limite** : une seule fenêtre de test de 6 mois ; la MAPE reste fiable (valeurs réelles supérieures à 200).
+
+## 6.10 Prévision et valeurs réelles sur la période de test
+
+```{r}
+couleur_main <- "#D4891A"
+
+ggplot(evaluation_test, aes(x = ds)) +
+  geom_ribbon(aes(ymin = yhat_lower, ymax = yhat_upper),
+              fill = couleur_main, alpha = 0.2) +
+  geom_line(aes(y = yhat, color = "Prévision Prophet"), linewidth = 0.9) +
+  geom_line(aes(y = y, color = "Valeur réelle"), linewidth = 0.9) +
+  geom_point(aes(y = y, color = "Valeur réelle"), size = 2) +
+  scale_color_manual(values = c("Prévision Prophet" = couleur_main,
+                                "Valeur réelle" = "#333333")) +
+  scale_x_date(date_breaks = "1 month", date_labels = "%b %Y") +
+  labs(
+    title = "Sorties pop : prévision et réalité sur 6 mois de test",
+    subtitle = "Zone colorée : intervalle de prévision à 80 %",
+    x = NULL, y = "Nombre de sorties", color = NULL
+  ) +
+  theme_minimal()
+```
+
+## 6.11 Prévision finale à 6 mois
+
+```{r}
+# Réentraînement sur l'ensemble de la série mensuelle
+modele_mensuel_final <- prophet(
+  donnees_prophet_mensuel,
+  yearly.seasonality  = TRUE,
+  weekly.seasonality  = FALSE,
+  daily.seasonality   = FALSE
+)
+
+# Dates à prévoir : historique + horizon_mois mois suivants
+futur_final <- make_future_dataframe(
+  modele_mensuel_final,
+  periods = horizon_mois,
+  freq    = "month"
+)
+
+prevision_finale_mensuel <- predict(modele_mensuel_final, futur_final)
+```
+
+```{r}
+# Contrôles
+nrow(futur_final)
+
+prevision_finale_mensuel |>
+  select(ds, yhat, yhat_lower, yhat_upper) |>
+  tail(horizon_mois)
+```
+
+## 6.12 Historique et prévision à 6 mois
+
+```{r}
+# Tables de travail pour le graphique (dates converties en Date simple)
+historique_mensuel <- donnees_prophet_mensuel |>
+  mutate(ds = as.Date(ds))
+
+prevision_future_mensuel <- prevision_finale_mensuel |>
+  mutate(ds = as.Date(ds)) |>
+  slice_tail(n = horizon_mois) |>
+  select(ds, yhat, yhat_lower, yhat_upper)
+```
+
+```{r}
+couleur_main <- "#D4891A"
+
+ggplot() +
+  geom_line(data = historique_mensuel, aes(x = ds, y = y),
+            color = "#333333", linewidth = 0.8) +
+  geom_ribbon(data = prevision_future_mensuel,
+              aes(x = ds, ymin = yhat_lower, ymax = yhat_upper),
+              fill = couleur_main, alpha = 0.25) +
+  geom_line(data = prevision_future_mensuel, aes(x = ds, y = yhat),
+            color = couleur_main, linewidth = 1) +
+  geom_vline(xintercept = max(historique_mensuel$ds), linetype = "dashed") +
+  scale_x_date(date_breaks = "6 months", date_labels = "%b %Y") +
+  labs(
+    title = "Sorties pop : historique et prévision à 6 mois",
+    subtitle = "Noir : données observées ; orange : prévision et intervalle à 80 % ; pointillés : fin des données",
+    x = NULL, y = "Nombre de sorties"
+  ) +
+  theme_minimal()
+```
+
+## 6.13 Composantes de Prophet
+
+```{r}
+# Graphique des composantes : tendance et saisonnalité annuelle
+prophet_plot_components(modele_mensuel_final, prevision_finale_mensuel)
+```
+
+```{r}
+# Valeurs de la tendance au début et à la fin de la période
+prevision_finale_mensuel |>
+  slice(c(1, n())) |>
+  select(ds, trend)
+```
+
+- **Résultat** : la prévision va d'environ 489 en novembre 2020 à environ 132 en janvier 2021, puis 249, 295 et 256 de février à avril. La tendance monte de 331 à 353 (mi-2018) puis baisse jusqu'à 287 (avril 2021). La composante annuelle oscille de -1000 à +1400 entre les dates.
+
+- **Interprétation** : ces oscillations ne représentent pas un vrai rythme : avec un seul point par mois, la courbe n'est contrainte qu'au 1er de chaque mois. Janvier 2021 (132) est sous le minimum observé (187).
+
+- **Limite** : la prévision de janvier est à lire comme une direction (creux), pas comme une valeur.
+
+## 6.14 Test de sensibilité de la saisonnalité annuelle
+
+```{r}
+# Fonction : entraîne sur train_mensuel et mesure l'erreur sur test_mensuel
+evaluer_ordre <- function(ordre_fourier) {
+
+  modele <- prophet(
+    train_mensuel,
+    yearly.seasonality = ordre_fourier,
+    weekly.seasonality = FALSE,
+    daily.seasonality  = FALSE
+  )
+
+  futur <- make_future_dataframe(modele, periods = mois_test, freq = "month")
+
+  prevision <- predict(modele, futur) |>
+    mutate(ds = as.Date(ds)) |>
+    select(ds, yhat)
+
+  test_mensuel |>
+    mutate(ds = as.Date(ds)) |>
+    left_join(prevision, by = "ds") |>
+    summarise(
+      ordre = ordre_fourier,
+      MAE   = mean(abs(y - yhat)),
+      RMSE  = sqrt(mean((y - yhat)^2)),
+      MAPE  = mean(abs(y - yhat) / y * 100)
+    )
+}
+
+sensibilite_ordre <- bind_rows(lapply(c(3, 5, 10), evaluer_ordre))
+sensibilite_ordre
+```
+
+- **Résultat** : MAE de 58,0 (3 harmoniques), 71,0 (5) et 47,9 (10, réglage par défaut).
+
+- **Interprétation** : simplifier la saisonnalité n'améliore pas nettement l'erreur ; le réglage par défaut est conservé, car il a été fixé avant l'évaluation.
+
+- **Limite** : l'écart de 48 à 71 montre la fragilité de l'évaluation sur 6 mois.
+
+# 7. Limites, recommandations et conclusion
+
+## 7.1 Ce que montrent les analyses
+
+**Présence de la pop dans le Top 200 Global (série quotidienne)**
+
+- Entre 51 et 114 passages par jour (sur 200 positions) ; la tendance change plusieurs fois de sens.
+- Rythme hebdomadaire modéré : un peu plus de présence du lundi au jeudi, moins le vendredi et le samedi.
+- Prévision à 6 mois : environ 74 à 77 passages début novembre 2020, un pic d'environ 83 mi-décembre, puis une baisse vers 66-68 début mai 2021.
+
+**Cadence mensuelle des sorties pop**
+
+- 14 463 sorties sur 46 mois, soit 314 par mois en moyenne.
+- Pics en mai, octobre et novembre ; creux en juillet, décembre et janvier.
+- Tendance en baisse d'environ 13 % (de 331 à 287) selon Prophet.
+
+## 7.2 Fiabilité des prévisions
+
+| Série | Période de test | MAE Prophet | MAE méthode simple |
+|---|---|---|---|
+| Quotidienne | 10 mai → 7 août 2020 | 7,3 | 7,6 |
+| Quotidienne | 8 août → 5 nov. 2020 | 18,1 | 7,4 |
+| Mensuelle | mai → oct. 2020 | 47,9 | 74,7 |
+
+La méthode simple est la moyenne des 28 derniers jours pour la série quotidienne, et « le même mois l'an dernier » pour la série mensuelle. Prophet n'a donc pas montré d'avantage constant : égal sur une fenêtre quotidienne, moins bon sur l'autre, meilleur sur la série mensuelle.
+
+## 7.3 Limites
+
+- **Peu de données** : 46 mois et 3 à 4 occurrences de chaque mois ; tests de 90 jours ou de 6 mois. Les indicateurs sont des ordres de grandeur : l'erreur mensuelle varie de 48 à 71 selon le réglage de la saisonnalité.
+- **Chocs non anticipés** : août 2020 (série quotidienne) et juin 2020 (série mensuelle) ne sont pas prévus, et les intervalles à 80 % ne les couvrent pas. Juin 2020 coïncide avec le début de la pandémie, mais les données ne prouvent pas la cause.
+- **Sources** : 2,29 % des passages n'ont pas de genre. Pour les sorties, la collecte s'arrête fin 2020 : les sorties récentes n'ont pas eu le temps d'entrer dans les classements, donc les derniers mois sont probablement sous-estimés.
+- **Valeurs peu crédibles** : la prévision de janvier 2021 (environ 132 sorties) est sous le minimum jamais observé (187).
+- **Hypothèse de continuité** : les prévisions supposent que les motifs passés continuent, et leur fiabilité baisse avec l'horizon.
+
+## 7.4 Ce que les labels peuvent retenir
+
+- S'appuyer sur le calendrier (semaine plus favorable que fin de semaine ; fin d'année forte pour la présence ; sorties concentrées en mai, octobre et novembre) plutôt que sur les chiffres prévus.
+- Lire la baisse de tendance comme un signal à surveiller, pas comme une certitude.
+- Refaire la prévision régulièrement avec les nouvelles données.
+
+**Perspective** : le notebook est paramétré par `genre_cible` et `marche_cible` ; il peut être relancé pour un autre genre (par exemple `hip hop`) afin de comparer l'évolution des goûts.
